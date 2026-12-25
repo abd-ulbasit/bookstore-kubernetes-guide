@@ -2477,83 +2477,83 @@ guide's own criteria.
 
 1. **Why does the gate keep `Audit` in `validationActions`, and what do you
    check before you move the policy from `[Warn, Audit]` to `[Deny, Audit]`?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Audit records the result for every object the policy evaluates, including
-   workloads that were already running. Step 11 shows `legacy-batch` and
-   `report-export` failing in the reports, even though only the second was new.
-   Without Audit, a Deny gate would stop new writes and leave the existing
-   failures invisible. Before promoting, check the reports for every `fail` row,
-   fix or record each one, and only then patch to `["Deny","Audit"]`. The lab
-   fixed `legacy-batch` in step 12 and promoted in step 13.
+    Audit records the result for every object the policy evaluates, including
+    workloads that were already running. Step 11 shows `legacy-batch` and
+    `report-export` failing in the reports, even though only the second was new.
+    Without Audit, a Deny gate would stop new writes and leave the existing
+    failures invisible. Before promoting, check the reports for every `fail` row,
+    fix or record each one, and only then patch to `["Deny","Audit"]`. The lab
+    fixed `legacy-batch` in step 12 and promoted in step 13.
 
-   </details>
+    </details>
 
 2. **The exception in step 18 has a date in an annotation. What enforces it,
    and what did step 21 show about the engine?** (security dimension)
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Nothing in Kyverno enforces it. The PolicyException spec has no expiry
-   field. The guide's own check, `expiry-check.sh`, reads the
-   `exception-expires` annotation and exits 1 when the date has passed. Step 20
-   showed that check name the lapsed exception. Step 21 then applied
-   `batch-import-v2.yaml` as the deployer, and the engine still honoured the
-   exception, because it does not read the date. The expiry is only real when a
-   scheduled check acts on it.
+    Nothing in Kyverno enforces it. The PolicyException spec has no expiry
+    field. The guide's own check, `expiry-check.sh`, reads the
+    `exception-expires` annotation and exits 1 when the date has passed. Step 20
+    showed that check name the lapsed exception. Step 21 then applied
+    `batch-import-v2.yaml` as the deployer, and the engine still honoured the
+    exception, because it does not read the date. The expiry is only real when a
+    scheduled check acts on it.
 
-   </details>
+    </details>
 
 3. **The intruder passed Pod Security and the Kyverno gate and still reached
    the ledger. Which assumption failed, and which layer fixed it?** (security
    dimension)
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The assumption that failed was that admission control limits what a pod can
-   reach. Pod Security and the Kyverno gate both checked the intruder's spec
-   and both admitted it, because it ran as `restricted` and named its image by
-   digest. Neither one controls connections between pods. The layer that fixed
-   it was the NetworkPolicy. Step 25 added a default-deny ingress policy and
-   one allow for the ledger client. Step 26 showed the intruder refused with a
-   timed-out `wget`, and the ledger client still getting `ledger-ok`.
+    The assumption that failed was that admission control limits what a pod can
+    reach. Pod Security and the Kyverno gate both checked the intruder's spec
+    and both admitted it, because it ran as `restricted` and named its image by
+    digest. Neither one controls connections between pods. The layer that fixed
+    it was the NetworkPolicy. Step 25 added a default-deny ingress policy and
+    one allow for the ledger client. Step 26 showed the intruder refused with a
+    timed-out `wget`, and the ledger client still getting `ledger-ok`.
 
-   </details>
+    </details>
 
 4. **Name the three Team Topologies interaction modes. Which one does a
    platform team use to roll out a new policy, and which to hand off a
    self-service exception request?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Collaboration, X-as-a-Service and facilitating. Per the
-   [Team Topologies key concepts][tt], collaboration is two teams working
-   together for a defined period to discover new things, X-as-a-Service is one
-   team providing something that another consumes, and facilitating is one team
-   helping and mentoring another. A policy rollout fits collaboration at the
-   start, while the team learns what the policy should check, and
-   X-as-a-Service afterwards, once the gate is something teams consume. An
-   exception request fits X-as-a-Service: the team asks the platform approver
-   for a decision, and the record is the service. Reading the modes this way is
-   the guide's own choice, not a rule the Team Topologies page gives.
+    Collaboration, X-as-a-Service and facilitating. Per the
+    [Team Topologies key concepts][tt], collaboration is two teams working
+    together for a defined period to discover new things, X-as-a-Service is one
+    team providing something that another consumes, and facilitating is one team
+    helping and mentoring another. A policy rollout fits collaboration at the
+    start, while the team learns what the policy should check, and
+    X-as-a-Service afterwards, once the gate is something teams consume. An
+    exception request fits X-as-a-Service: the team asks the platform approver
+    for a decision, and the record is the service. Reading the modes this way is
+    the guide's own choice, not a rule the Team Topologies page gives.
 
-   </details>
+    </details>
 
 5. **Map one control in this lab to one NIST SP 800-207 tenet, and say why the
    mapping is the guide's own reading.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   One mapping: the default-deny NetworkPolicy with one allow (step 25) maps to
-   micro-segmentation (section 3.1.2 of the publication) and to the
-   least-privilege sentence of tenet 3. It does not map to tenet 2, which asks
-   that communication protect confidentiality and integrity and provide source
-   authentication. A NetworkPolicy does none of those, and mTLS is the control
-   for them. Another is the per-identity checks in step 16, which map to
-   tenet 6, authentication and authorization are strictly enforced before
-   access.
-   NIST SP 800-207 states the tenets as general principles. It does not name
-   Kubernetes objects, the lab's policies, or steps. The link from a tenet to a
-   specific NetworkPolicy is the guide's reading of the document, and another
-   author could map the same control to a different tenet.
+    One mapping: the default-deny NetworkPolicy with one allow (step 25) maps to
+    micro-segmentation (section 3.1.2 of the publication) and to the
+    least-privilege sentence of tenet 3. It does not map to tenet 2, which asks
+    that communication protect confidentiality and integrity and provide source
+    authentication. A NetworkPolicy does none of those, and mTLS is the control
+    for them. Another is the per-identity checks in step 16, which map to
+    tenet 6, authentication and authorization are strictly enforced before
+    access.
+    NIST SP 800-207 states the tenets as general principles. It does not name
+    Kubernetes objects, the lab's policies, or steps. The link from a tenet to a
+    specific NetworkPolicy is the guide's reading of the document, and another
+    author could map the same control to a different tenet.
 
-   </details>
+    </details>
 
 ## Further reading
 

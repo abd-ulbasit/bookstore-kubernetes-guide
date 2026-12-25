@@ -2000,66 +2000,66 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **The slogan "a namespace isolates tenants" is wrong in important ways. List four things a namespace does NOT isolate.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) The **kernel**: a container escape on a shared node crosses namespace boundaries. (2) The **nodes**: two tenants' Pods can co-tenant a node and compete for CPU and I/O. (3) **Cluster-scoped objects**: CRDs, PriorityClasses, ClusterRoles, the API server itself. (4) **API server QPS and control-plane resources**: a noisy tenant can saturate the apiserver. A namespace isolates *names*, *RBAC*, *quota*, and *policy attachment points*, and nothing physical. Soft tenancy is "trusted teams plus guardrails"; for hostile tenants you need more. See Mental model.
+    (1) The **kernel**: a container escape on a shared node crosses namespace boundaries. (2) The **nodes**: two tenants' Pods can co-tenant a node and compete for CPU and I/O. (3) **Cluster-scoped objects**: CRDs, PriorityClasses, ClusterRoles, the API server itself. (4) **API server QPS and control-plane resources**: a noisy tenant can saturate the apiserver. A namespace isolates *names*, *RBAC*, *quota*, and *policy attachment points*, and nothing physical. Soft tenancy is "trusted teams plus guardrails"; for hostile tenants you need more. See Mental model.
 
-   </details>
+    </details>
 
 2. **A team says "we're already multi-tenant: we have dev, staging, and prod namespaces." Explain why that's confusing two different things.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   dev/staging/prod are **environments of one app** (same owner, same code, different config). They belong to **one tenant** and are correctly handled by Kustomize overlays of one base, or by Helm `values-<env>.yaml`. **Tenants** are *different owners*, such as team A's payments and team B's catalog. They need separate RBAC, quotas, NetworkPolicies, AppProjects and cost attribution. Conflating them produces either over-isolated envs (slow promotion) or dangerously under-isolated tenants (one team's bug evicts another's pods). The structural difference is "who owns this", not "what stage is this in".
+    dev/staging/prod are **environments of one app** (same owner, same code, different config). They belong to **one tenant** and are correctly handled by Kustomize overlays of one base, or by Helm `values-<env>.yaml`. **Tenants** are *different owners*, such as team A's payments and team B's catalog. They need separate RBAC, quotas, NetworkPolicies, AppProjects and cost attribution. Conflating them produces either over-isolated envs (slow promotion) or dangerously under-isolated tenants (one team's bug evicts another's pods). The structural difference is "who owns this", not "what stage is this in".
 
-   </details>
+    </details>
 
 3. **You're told "make team Acme a tenant in our shared cluster." Walk through the six-element guardrail stack you'd apply.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) **Namespace** `tenant-acme` (the scope). (2) **RBAC**: a namespaced `Role` and `RoleBinding` for Acme's group, with no ClusterRoles. (3) **ResourceQuota**: Acme's *total* CPU, memory and pod budget. (4) **LimitRange**: per-container default, min and max, so a bad Pod can't claim the whole quota. (5) **NetworkPolicy default-deny**, plus only the intended Ingress and Egress rules. (6) **PSA `enforce: restricted`** on the namespace. In production, add one Argo AppProject per tenant and a cost label (`tenant: acme`) so OpenCost can charge back. The Bookstore namespace runs all six already. It is a one-tenant instance of this pattern.
+    (1) **Namespace** `tenant-acme` (the scope). (2) **RBAC**: a namespaced `Role` and `RoleBinding` for Acme's group, with no ClusterRoles. (3) **ResourceQuota**: Acme's *total* CPU, memory and pod budget. (4) **LimitRange**: per-container default, min and max, so a bad Pod can't claim the whole quota. (5) **NetworkPolicy default-deny**, plus only the intended Ingress and Egress rules. (6) **PSA `enforce: restricted`** on the namespace. In production, add one Argo AppProject per tenant and a cost label (`tenant: acme`) so OpenCost can charge back. The Bookstore namespace runs all six already. It is a one-tenant instance of this pattern.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: verify cross-tenant isolation. Apply `second-tenant.yaml`. Then try `kubectl auth can-i create deployments --as=system:serviceaccount:tenant-acme:acme-deployer -n bookstore`. What does it return, and what command verifies the limit?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   `no`. `acme-deployer` is bound only to a `Role` in `tenant-acme`, and Roles are namespaced, so no permissions leak to `bookstore`. Now verify the *limit* of namespace tenancy: `kubectl get nodes --as=system:serviceaccount:tenant-acme:acme-deployer` fails with Forbidden. The API refuses it, which is the namespace doing its job. But Acme's Pods still run on the **same nodes** as Bookstore's. The namespace stops API access. Only **node isolation** (taints and affinity, or separate pools) stops co-tenancy. That is the soft-to-hard tenancy line.
+    `no`. `acme-deployer` is bound only to a `Role` in `tenant-acme`, and Roles are namespaced, so no permissions leak to `bookstore`. Now verify the *limit* of namespace tenancy: `kubectl get nodes --as=system:serviceaccount:tenant-acme:acme-deployer` fails with Forbidden. The API refuses it, which is the namespace doing its job. But Acme's Pods still run on the **same nodes** as Bookstore's. The namespace stops API access. Only **node isolation** (taints and affinity, or separate pools) stops co-tenancy. That is the soft-to-hard tenancy line.
 
-   </details>
+    </details>
 
 5. **A tenant escalates: "we don't trust the other teams; they could break out of containers and access our data." When do you move from soft to hard multi-tenancy, and what does that actually look like?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   When you can't trust tenants not to attempt a container escape, the soft stack isn't enough. Hard tenancy adds **node isolation** (per-tenant node pools via taints and tolerations, or labels), and/or a **sandboxed runtime** (gVisor or Kata Containers, which put a user-space or VM kernel between the container and the host), and/or a **virtual control plane per tenant** (vCluster, where each tenant gets its own API server), and/or, the bluntest and safest option, **separate clusters per tenant**. The trade is operational cost against blast radius. Each step up the ladder costs more to run and to operate.
+    When you can't trust tenants not to attempt a container escape, the soft stack isn't enough. Hard tenancy adds **node isolation** (per-tenant node pools via taints and tolerations, or labels), and/or a **sandboxed runtime** (gVisor or Kata Containers, which put a user-space or VM kernel between the container and the host), and/or a **virtual control plane per tenant** (vCluster, where each tenant gets its own API server), and/or, the bluntest and safest option, **separate clusters per tenant**. The trade is operational cost against blast radius. Each step up the ladder costs more to run and to operate.
 
-   </details>
+    </details>
 
 6. **A team asks for its own CRDs and cluster-admin. Which tool gives them that, and which host resources still count against them?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   **vCluster.** Step 5 shows `auth can-i '*' '*'` answering `yes` inside the
-   virtual cluster, and a CRD and a namespace that the host never sees. The Pods
-   still run on the host. They appear there under translated names, on the
-   host's node, and the host's ResourceQuota counts them, control plane
-   included. In the lab the quota was five Pods: the control plane, CoreDNS and
-   three `web` Pods, with the other two `web` Pods Pending. A Capsule Tenant
-   gives no cluster-admin and no CRDs of its own, because it runs on the one
-   shared control plane.
+    **vCluster.** Step 5 shows `auth can-i '*' '*'` answering `yes` inside the
+    virtual cluster, and a CRD and a namespace that the host never sees. The Pods
+    still run on the host. They appear there under translated names, on the
+    host's node, and the host's ResourceQuota counts them, control plane
+    included. In the lab the quota was five Pods: the control plane, CoreDNS and
+    three `web` Pods, with the other two `web` Pods Pending. A Capsule Tenant
+    gives no cluster-admin and no CRDs of its own, because it runs on the one
+    shared control plane.
 
-   </details>
+    </details>
 
 7. **Team a's alert reached team b's receiver. Why, and what closes it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A rule can write any `namespace` label it likes. The `SpoofFromA` rule set
-   `namespace: p08-04-team-b`, and the `OnNamespace` matcher trusted that label,
-   so the alert went to team b's route. The fix is on the Prometheus, not with
-   the teams: `enforcedNamespaceLabel: namespace` makes the Operator write the
-   label from the rule's own namespace. After the patch, the same alert reached
-   team a's receiver. Without the label, every alert fell to the default
-   receiver `null`.
+    A rule can write any `namespace` label it likes. The `SpoofFromA` rule set
+    `namespace: p08-04-team-b`, and the `OnNamespace` matcher trusted that label,
+    so the alert went to team b's route. The fix is on the Prometheus, not with
+    the teams: `enforcedNamespaceLabel: namespace` makes the Operator write the
+    label from the rule's own namespace. After the patch, the same alert reached
+    team a's receiver. Without the label, every alert fell to the default
+    receiver `null`.
 
-   </details>
+    </details>
 
 ## Further reading
 

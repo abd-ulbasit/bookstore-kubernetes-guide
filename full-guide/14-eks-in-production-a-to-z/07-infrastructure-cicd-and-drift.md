@@ -1101,32 +1101,32 @@ CI/CD-readiness checklist (production-shape when all seven are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why does the chapter argue OIDC trust replaces (rather than improves) long-lived AWS access keys in CI?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Long-lived access keys are a credential that exists *outside the run*: stored in GitHub Secrets, copied to dev laptops, sometimes screenshot accidentally. Rotation is post-hoc: by the time you rotate, the leaked key might already have been used. OIDC trust mints a short-lived JWT *per workflow run*, exchanged for STS credentials that live ~1 hour and only inside the runner's environment. There's nothing static to rotate, nothing to leak. The IAM role's trust policy uses `StringEquals` against the GitHub `sub` claim (repo + environment, or repo + branch), so a token minted for any other repo, branch or environment is rejected; a run without `id-token: write` cannot request one.
+    Long-lived access keys are a credential that exists *outside the run*: stored in GitHub Secrets, copied to dev laptops, sometimes screenshot accidentally. Rotation is post-hoc: by the time you rotate, the leaked key might already have been used. OIDC trust mints a short-lived JWT *per workflow run*, exchanged for STS credentials that live ~1 hour and only inside the runner's environment. There's nothing static to rotate, nothing to leak. The IAM role's trust policy uses `StringEquals` against the GitHub `sub` claim (repo + environment, or repo + branch), so a token minted for any other repo, branch or environment is rejected; a run without `id-token: write` cannot request one.
 
-   </details>
+    </details>
 
 2. **A nightly drift check fires: 2 resources have drifted. The issue lists the drifted addresses, and CloudTrail shows that someone widened the EKS API server CIDR in the AWS console at 14:30 yesterday. What are the four reconciliation flavors the chapter teaches and which do you pick here?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The four reconciliation flavors in `drift-check/DRIFT.md` (Step 3) are: (3a) **Roll forward into Terraform**, when the change is good; (3b) **Roll back via Terraform**, when the change is bad; (3c) **Unexpected destroy**, where you stop and do not apply; and (3d) **Create on existing**, where you import rather than create. For this incident, ask why the CIDR was widened. If it was an emergency response to a P0 (the operator widened it to debug from a new IP), it is a 3a: edit the `.tf` to match, plan to zero diff, and merge with the runbook reference. If someone explored the console without context, it is a 3b: apply the code's value and remove the console-write permission that allowed the change.
+    The four reconciliation flavors in `drift-check/DRIFT.md` (Step 3) are: (3a) **Roll forward into Terraform**, when the change is good; (3b) **Roll back via Terraform**, when the change is bad; (3c) **Unexpected destroy**, where you stop and do not apply; and (3d) **Create on existing**, where you import rather than create. For this incident, ask why the CIDR was widened. If it was an emergency response to a P0 (the operator widened it to debug from a new IP), it is a 3a: edit the `.tf` to match, plan to zero diff, and merge with the runbook reference. If someone explored the console without context, it is a 3b: apply the code's value and remove the console-write permission that allowed the change.
 
-   </details>
+    </details>
 
 3. **You inherit a Terraform tree where `apply` runs from a Jenkins server that holds AWS access keys in Jenkins credentials. The org wants to migrate to GitHub Actions + OIDC. What's the safe migration order?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) Create the OIDC identity provider and the roles in AWS, each trust policy pinned to one environment (a read-only plan role and an apply role); (2) Add the new GitHub Actions plan workflow running alongside Jenkins (plan only, no apply); (3) Validate the plan output matches Jenkins's plan for a few PRs; (4) Cutover apply: disable Jenkins apply, enable GHA apply on merge; (5) Wait a week of stable applies; (6) Delete the IAM user holding Jenkins access keys + delete the keys themselves. Skipping step 5 is how teams discover edge cases (a workflow that needs a permission the Jenkins user had but the OIDC role doesn't); keeping Jenkins's keys around "just in case" defeats the migration's security gain.
+    (1) Create the OIDC identity provider and the roles in AWS, each trust policy pinned to one environment (a read-only plan role and an apply role); (2) Add the new GitHub Actions plan workflow running alongside Jenkins (plan only, no apply); (3) Validate the plan output matches Jenkins's plan for a few PRs; (4) Cutover apply: disable Jenkins apply, enable GHA apply on merge; (5) Wait a week of stable applies; (6) Delete the IAM user holding Jenkins access keys + delete the keys themselves. Skipping step 5 is how teams discover edge cases (a workflow that needs a permission the Jenkins user had but the OIDC role doesn't); keeping Jenkins's keys around "just in case" defeats the migration's security gain.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: manually create an S3 bucket in the AWS console outside Terraform, then run `terraform plan -refresh-only -detailed-exitcode` vs `driftctl scan`. Compare what each finds.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   `terraform plan -refresh-only -detailed-exitcode` returns 0 (no drift): it only checks resources Terraform *manages*; an unmanaged bucket is invisible. `driftctl scan` returns a list including the unmanaged bucket because it scans the cloud for everything in scope and compares to state. This is why the chapter recommends both: plan catches attribute drift on managed resources, driftctl catches unmanaged-resource drift. Either alone leaves a class of "someone made it in the console" hidden.
+    `terraform plan -refresh-only -detailed-exitcode` returns 0 (no drift): it only checks resources Terraform *manages*; an unmanaged bucket is invisible. `driftctl scan` returns a list including the unmanaged bucket because it scans the cloud for everything in scope and compares to state. This is why the chapter recommends both: plan catches attribute drift on managed resources, driftctl catches unmanaged-resource drift. Either alone leaves a class of "someone made it in the console" hidden.
 
-   </details>
+    </details>
 
 ## Further reading
 

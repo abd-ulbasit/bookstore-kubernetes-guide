@@ -1422,70 +1422,70 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **When would you choose Cluster API over Terraform for cluster provisioning?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   When the number of clusters you operate makes a "cluster as a Kubernetes object reconciled by a controller" model cheaper than running `terraform apply` per cluster. CAPI shines for fleet scenarios: a management cluster that reconciles N workload clusters across providers, GitOps-driven cluster lifecycles, ephemeral CI clusters, because creating a new cluster is just creating a `Cluster` resource. Terraform shines for low-cluster-count, day-1 provisioning where you also need to manage the surrounding VPC/IAM/DNS in the same plan. See [Part 11 ch.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md) for the fleet case.
+    When the number of clusters you operate makes a "cluster as a Kubernetes object reconciled by a controller" model cheaper than running `terraform apply` per cluster. CAPI shines for fleet scenarios: a management cluster that reconciles N workload clusters across providers, GitOps-driven cluster lifecycles, ephemeral CI clusters, because creating a new cluster is just creating a `Cluster` resource. Terraform shines for low-cluster-count, day-1 provisioning where you also need to manage the surrounding VPC/IAM/DNS in the same plan. See [Part 11 ch.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md) for the fleet case.
 
-   </details>
+    </details>
 
 2. **`terraform apply` succeeded, but a teammate created a node group via the console afterwards. Now `terraform plan` shows that node group as "to be deleted." What happened and what do you do?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Drift: the console change is real on the cloud side but absent from Terraform state, so the next plan reconciles toward the desired state declared in HCL by deleting the un-declared node group. Options: (a) `terraform import` the node group into state, then add the matching `resource` block in HCL; (b) delete the console-created node group and recreate it via HCL; (c) treat the console action as the incident: write it up, lock the cloud account to "Terraform only" with an IAM policy, and add a drift-detection job. (a) preserves the workloads, (c) prevents the next incident.
+    Drift: the console change is real on the cloud side but absent from Terraform state, so the next plan reconciles toward the desired state declared in HCL by deleting the un-declared node group. Options: (a) `terraform import` the node group into state, then add the matching `resource` block in HCL; (b) delete the console-created node group and recreate it via HCL; (c) treat the console action as the incident: write it up, lock the cloud account to "Terraform only" with an IAM policy, and add a drift-detection job. (a) preserves the workloads, (c) prevents the next incident.
 
-   </details>
+    </details>
 
 3. **Hands-on: provision an EKS cluster with `eksctl` (one command), then re-provision the *same* cluster shape with Terraform, in an account you own. Time both end-to-end and compare. Now do `terraform destroy` and `eksctl delete cluster`. Which one leaves orphaned resources?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   `eksctl create` is faster to first node-Ready (one CloudFormation stack, opinionated defaults). Terraform forces you to declare every resource (VPC subnets, NAT, route tables, OIDC provider) so it is slower but more explicit. Both `destroy` paths usually leave at least one orphan: an unattached LB created by an in-cluster controller (AWS Load Balancer Controller making an NLB), an unattached EBS volume from a `Retain` reclaim-policy PV, a Route53 record from ExternalDNS, or an EFS access point. The orphan sweep is the production-readiness gate, not the destroy command.
+    `eksctl create` is faster to first node-Ready (one CloudFormation stack, opinionated defaults). Terraform forces you to declare every resource (VPC subnets, NAT, route tables, OIDC provider) so it is slower but more explicit. Both `destroy` paths usually leave at least one orphan: an unattached LB created by an in-cluster controller (AWS Load Balancer Controller making an NLB), an unattached EBS volume from a `Retain` reclaim-policy PV, a Route53 record from ExternalDNS, or an EFS access point. The orphan sweep is the production-readiness gate, not the destroy command.
 
-   </details>
+    </details>
 
 4. **A managed node group upgrade with `maxUnavailablePercentage: 33` is stuck: a replacement node never goes Ready, and an old node cannot be drained. What three things do you check?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   First, the new node's bootstrap logs (`aws ec2 get-console-output` or the equivalent): is the image pulling, is the kubelet starting, is the node joining? Second, a PDB on the old node's Pods that blocks the drain. The Bookstore's catalog PDB sets `minAvailable: 2`, so with only two ready replicas no eviction is allowed. Third, a stuck PreStop or terminationGracePeriodSeconds set too high causing eviction timeouts. The pattern is "new node won't come up" XOR "old node won't go down": instrument both sides.
+    First, the new node's bootstrap logs (`aws ec2 get-console-output` or the equivalent): is the image pulling, is the kubelet starting, is the node joining? Second, a PDB on the old node's Pods that blocks the drain. The Bookstore's catalog PDB sets `minAvailable: 2`, so with only two ready replicas no eviction is allowed. Third, a stuck PreStop or terminationGracePeriodSeconds set too high causing eviction timeouts. The pattern is "new node won't come up" XOR "old node won't go down": instrument both sides.
 
-   </details>
+    </details>
 
 5. **Security: a teammate says `sensitive = true` keeps a generated database password out of Terraform state. Is that right, and what do you change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. `sensitive = true` hides the value from CLI output and logs. Terraform still writes it to the state file and to any saved plan, so anyone who can read those files can recover the password. Change three things: an encrypted, locked backend whose access is limited to the provisioning role; a saved plan handled as a secret; and an ephemeral value (`ephemeral = true` on the variable), which Terraform leaves out of state and plan files. See the [Terraform guidance on sensitive data in state](https://developer.hashicorp.com/terraform/language/state/sensitive-data), checked 2026-10-31.
+    No. `sensitive = true` hides the value from CLI output and logs. Terraform still writes it to the state file and to any saved plan, so anyone who can read those files can recover the password. Change three things: an encrypted, locked backend whose access is limited to the provisioning role; a saved plan handled as a secret; and an ephemeral value (`ephemeral = true` on the variable), which Terraform leaves out of state and plan files. See the [Terraform guidance on sensitive data in state](https://developer.hashicorp.com/terraform/language/state/sensitive-data), checked 2026-10-31.
 
-   </details>
+    </details>
 
 6. **`terraform plan -refresh=false` did not get faster in the lab. Why, and what do you check first?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The flag skips managed resources, not data sources. The 90 data sources
-   are still read, and in the lab each one sleeps half a second, so the time
-   stays with them. The lab's managed resources make no API call, so skipping
-   them saves almost nothing there. Count the objects a plan reads and check
-   which of them are `data` blocks before you reach for the flag. The flag
-   also ignores changes made outside Terraform, so keep it out of the drift
-   check.
+    The flag skips managed resources, not data sources. The 90 data sources
+    are still read, and in the lab each one sleeps half a second, so the time
+    stays with them. The lab's managed resources make no API call, so skipping
+    them saves almost nothing there. Count the objects a plan reads and check
+    which of them are `data` blocks before you reach for the flag. The flag
+    also ignores changes made outside Terraform, so keep it out of the drift
+    check.
 
-   </details>
+    </details>
 
 7. **Security: a consumer root reads the shared root's output with `terraform_remote_state`. What access does it need, and what does that do to the state bucket?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It needs read access to the entire state snapshot, not only to the one
-   output, so the producer's state bucket becomes part of the trust boundary.
-   Keep secrets out of any root whose state others read, give each consumer
-   read access to that one state only, and do not use the data source at all
-   when the producer's resources work with data you consider sensitive. The
-   docs' first recommendation is to publish the shared values to a separate
-   store, such as a parameter store or an object with its own resource and
-   data source, so that access to the values and access to the state differ.
-   For HCP Terraform or Terraform Enterprise they recommend the `tfe_outputs`
-   data source. The lab ran neither. See the
-   [`terraform_remote_state` page](https://developer.hashicorp.com/terraform/language/state/remote-state-data),
-   checked 2026-12-18.
+    It needs read access to the entire state snapshot, not only to the one
+    output, so the producer's state bucket becomes part of the trust boundary.
+    Keep secrets out of any root whose state others read, give each consumer
+    read access to that one state only, and do not use the data source at all
+    when the producer's resources work with data you consider sensitive. The
+    docs' first recommendation is to publish the shared values to a separate
+    store, such as a parameter store or an object with its own resource and
+    data source, so that access to the values and access to the state differ.
+    For HCP Terraform or Terraform Enterprise they recommend the `tfe_outputs`
+    data source. The lab ran neither. See the
+    [`terraform_remote_state` page](https://developer.hashicorp.com/terraform/language/state/remote-state-data),
+    checked 2026-12-18.
 
-   </details>
+    </details>
 
 ## Further reading
 

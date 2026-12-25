@@ -2404,91 +2404,91 @@ r, err := ec.Txn(ctx).If(clientv3.Compare(clientv3.Value(fenceKey), "=", fence))
    checker failed the history. Why does the first kind pass and the second
    kind fail?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A failed read returned no value, so it told the checker nothing about the
-   register, and the checker reported it as left out. A serializable read
-   returned a value, so the checker had to place it in an order. The value,
-   for example `w2-132` on `/p11-16/hist/k0`, was one the majority no longer
-   held, and the checker found no order that respects real time and explains
-   it. Skipping those reads with `-skip-mode=s` makes the same history pass.
+    A failed read returned no value, so it told the checker nothing about the
+    register, and the checker reported it as left out. A serializable read
+    returned a value, so the checker had to place it in an order. The value,
+    for example `w2-132` on `/p11-16/hist/k0`, was one the majority no longer
+    held, and the checker found no order that respects real time and explains
+    it. Skipping those reads with `-skip-mode=s` makes the same history pass.
 
-   </details>
+    </details>
 
 2. After the pause, the stale holder wrote twice, not once. Why?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The elector reads its `leading` flag once per write, before a six-second
-   preparation, and the flag clears only when client-go calls
-   `OnStoppedLeading`. The holder was stopped mid-preparation, so write 2 went
-   out right after the resume with no check. Write 3 began its preparation
-   before the flag cleared, about 7 seconds after the resume, which is the
-   renew deadline. The unfenced store had no fence to refuse either write.
+    The elector reads its `leading` flag once per write, before a six-second
+    preparation, and the flag clears only when client-go calls
+    `OnStoppedLeading`. The holder was stopped mid-preparation, so write 2 went
+    out right after the resume with no check. Write 3 began its preparation
+    before the flag cleared, about 7 seconds after the resume, which is the
+    renew deadline. The unfenced store had no fence to refuse either write.
 
-   </details>
+    </details>
 
 3. Why does `leaseTransitions` work as a fencing token, and what breaks it?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It counts the transitions of the Lease between holders, so a newer holder
-   carries a higher number, and the store can refuse anything lower. In step 6b
-   the store held fence 1 and refused token 0 twice. It breaks when nothing
-   checks it: in step 6a the store held no fence and stored the old holder's
-   writes. It protects only the store that checks it, not a call to another
-   service. The counter also belongs to the Lease object, and a new Lease
-   started again at 0 in step 6b.
+    It counts the transitions of the Lease between holders, so a newer holder
+    carries a higher number, and the store can refuse anything lower. In step 6b
+    the store held fence 1 and refused token 0 twice. It breaks when nothing
+    checks it: in step 6a the store held no fence and stored the old holder's
+    writes. It protects only the store that checks it, not a call to another
+    service. The counter also belongs to the Lease object, and a new Lease
+    started again at 0 in step 6b.
 
-   </details>
+    </details>
 
 4. Why is the Chaos Mesh namespace privileged, and what did cluster scope plus
    the namespace filter add and cost?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The chaos-daemon needs `hostPID`, a `hostPath` mount of the runtime socket,
-   `/sys` and `/lib/modules`, and a privileged container, to enter a target
-   Pod's namespaces. `restricted` forbids all of these. Cluster scope let the
-   controller reconcile NetworkChaos in the target namespace, which the
-   namespace-scoped install did not do here. The filter
-   (`enableFilterNamespace`, with the `chaos-mesh.org/inject=enabled`
-   annotation) limits where faults land. It does not narrow rights: the install
-   created two ClusterRoleBindings, so the controller still holds cluster-level
-   access.
+    The chaos-daemon needs `hostPID`, a `hostPath` mount of the runtime socket,
+    `/sys` and `/lib/modules`, and a privileged container, to enter a target
+    Pod's namespaces. `restricted` forbids all of these. Cluster scope let the
+    controller reconcile NetworkChaos in the target namespace, which the
+    namespace-scoped install did not do here. The filter
+    (`enableFilterNamespace`, with the `chaos-mesh.org/inject=enabled`
+    annotation) limits where faults land. It does not narrow rights: the install
+    created two ClusterRoleBindings, so the controller still holds cluster-level
+    access.
 
-   </details>
+    </details>
 
 5. A NetworkPolicy has been applied, and an established connection still
    carries traffic. What do the Kubernetes docs say, and what did the lab show?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The NetworkPolicy page says the effect on an existing connection is
-   implementation defined: the network plugin decides. The lab showed a new
-   connection from outside the policy refused (`exit=1`), and the same Pod,
-   labelled in, allowed (`exit=0`). After the label came off etcd-1, its
-   linearizable read kept working for the 45 seconds the lab polled, which the
-   lab read as the established peer connections surviving. So on kind v0.33.0
-   with kindnet, the flow was not cut, and the partition needed Chaos Mesh. The
-   lab did not read whether kindnet enables its strict mode.
+    The NetworkPolicy page says the effect on an existing connection is
+    implementation defined: the network plugin decides. The lab showed a new
+    connection from outside the policy refused (`exit=1`), and the same Pod,
+    labelled in, allowed (`exit=0`). After the label came off etcd-1, its
+    linearizable read kept working for the 45 seconds the lab polled, which the
+    lab read as the established peer connections surviving. So on kind v0.33.0
+    with kindnet, the flow was not cut, and the partition needed Chaos Mesh. The
+    lab did not read whether kindnet enables its strict mode.
 
-   </details>
+    </details>
 
 6. A vendor says its database avoids split brain by construction. Which
    history do you record?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Record what the clients did and saw: each call with its start and end
-   times, its outcome and any value returned, from every client. Include the
-   reads sent to a cut or lagging member, failed or stale. Then check that
-   history against a model of the behaviour you want. A design claim is not
-   evidence. Coroot's CloudNativePG report shows the gap: on default settings
-   its isolated primary kept accepting writes for 177 seconds after its
-   replacement was promoted.
+    Record what the clients did and saw: each call with its start and end
+    times, its outcome and any value returned, from every client. Include the
+    reads sent to a cut or lagging member, failed or stale. Then check that
+    history against a model of the behaviour you want. A design claim is not
+    evidence. Coroot's CloudNativePG report shows the gap: on default settings
+    its isolated primary kept accepting writes for 177 seconds after its
+    replacement was promoted.
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -783,32 +783,32 @@ Graviton-readiness checklist (the cluster is ready when all six are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why does the chapter insist on multi-arch manifests rather than separate `:tag-amd64` / `:tag-arm64` tags?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Kubernetes pulls images by their tag without knowing the node's architecture in the pull request, and the registry handles the arch resolution. A multi-arch manifest list lets one tag (`my-service:v1.2.3`) point to multiple per-architecture layer sets, and containerd picks whichever entry matches the node's `linux/amd64` or `linux/arm64` platform. Two separately-tagged images break this: the kubelet pulls `my-service:v1.2.3` and the registry has no way to choose. Then you have to put arch-specific tags in the Deployment, which means the same Deployment can't span architectures, which defeats the cost-arbitrage Karpenter could do.
+    Kubernetes pulls images by their tag without knowing the node's architecture in the pull request, and the registry handles the arch resolution. A multi-arch manifest list lets one tag (`my-service:v1.2.3`) point to multiple per-architecture layer sets, and containerd picks whichever entry matches the node's `linux/amd64` or `linux/arm64` platform. Two separately-tagged images break this: the kubelet pulls `my-service:v1.2.3` and the registry has no way to choose. Then you have to put arch-specific tags in the Deployment, which means the same Deployment can't span architectures, which defeats the cost-arbitrage Karpenter could do.
 
-   </details>
+    </details>
 
 2. **You enable `var.enable_graviton_pool = true` on a Friday afternoon, and the platform's payments service goes into `ImagePullBackOff` with `no match for platform` on Monday morning. What's the diagnosis and immediate fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The payments image is single-arch amd64. The build pipeline didn't run `docker buildx --platform linux/amd64,linux/arm64`. The Pod landed on an arm64 node, because it pinned arm64 or the Graviton pool outweighed spot, and the pull failed. Immediate fix: add `nodeSelector: kubernetes.io/arch: amd64` to the payments Deployment to pin it back to x86 nodes while you fix the build. Then patch the CI workflow to use `docker buildx build --platform linux/amd64,linux/arm64 --push`, rebuild + push the multi-arch image, remove the nodeSelector. The chapter's discipline: audit every image with `docker manifest inspect <image> | jq '.manifests[].platform'` *before* flipping the Graviton flag in production.
+    The payments image is single-arch amd64. The build pipeline didn't run `docker buildx --platform linux/amd64,linux/arm64`. The Pod landed on an arm64 node, because it pinned arm64 or the Graviton pool outweighed spot, and the pull failed. Immediate fix: add `nodeSelector: kubernetes.io/arch: amd64` to the payments Deployment to pin it back to x86 nodes while you fix the build. Then patch the CI workflow to use `docker buildx build --platform linux/amd64,linux/arm64 --push`, rebuild + push the multi-arch image, remove the nodeSelector. The chapter's discipline: audit every image with `docker manifest inspect <image> | jq '.manifests[].platform'` *before* flipping the Graviton flag in production.
 
-   </details>
+    </details>
 
 3. **A Java team reports their Spring Boot service crashes on arm64 with `UnsatisfiedLinkError` even though the Dockerfile uses `eclipse-temurin:21-jre` (multi-arch base). What's likely happening?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The service bundles a native JNI library (`.so`) compiled for `linux/amd64` only; the multi-arch base image carries the JVM for both archs, but the application's bundled native dependency is x86-only. Common offenders: image-processing libraries with native bindings, some cryptography accelerators, vendor-provided database clients. The fix is to ship the arm64 build of the library (sometimes available from the upstream project, sometimes you have to compile it). If the library has no arm64 build, the service stays pinned to amd64 with an explicit `nodeSelector`.
+    The service bundles a native JNI library (`.so`) compiled for `linux/amd64` only; the multi-arch base image carries the JVM for both archs, but the application's bundled native dependency is x86-only. Common offenders: image-processing libraries with native bindings, some cryptography accelerators, vendor-provided database clients. The fix is to ship the arm64 build of the library (sometimes available from the upstream project, sometimes you have to compile it). If the library has no arm64 build, the service stays pinned to amd64 with an explicit `nodeSelector`.
 
-   </details>
+    </details>
 
 4. **A team scans and signs only the `linux/amd64` entry of a base image, and its service also runs on arm64 nodes. What is the gap, and how does this chapter close it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The arm64 entry is a separate build. Nothing scanned or signed it, so its layers are unreviewed even though the tag looks verified. The chapter closes the gap in two steps: scan each platform entry in CI, and sign the index and each platform with `cosign sign --recursive`. It then pins the index digest, so the tag cannot move to different layers under a name you reviewed. The admission check that enforces those signatures is covered in 14.12.
+    The arm64 entry is a separate build. Nothing scanned or signed it, so its layers are unreviewed even though the tag looks verified. The chapter closes the gap in two steps: scan each platform entry in CI, and sign the index and each platform with `cosign sign --recursive`. It then pins the index digest, so the tag cannot move to different layers under a name you reviewed. The admission check that enforces those signatures is covered in 14.12.
 
-   </details>
+    </details>
 
 ## Further reading
 

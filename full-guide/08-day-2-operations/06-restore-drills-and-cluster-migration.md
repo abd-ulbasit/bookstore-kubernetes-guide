@@ -2893,7 +2893,7 @@ chapter's own.
 
 **1. Why does `p08-06-velero` run at `baseline` and not `restricted`?**
 
-<details>
+<details markdown="1">
 <summary>Show answer</summary>
 
 The data mover has to run as root. Velero's documentation says the data
@@ -2916,7 +2916,7 @@ registry.
 **2. Velero encrypts the backup. Why can anyone who reads the bucket
 still read the data?**
 
-<details>
+<details markdown="1">
 <summary>Show answer</summary>
 
 Velero uses a static common encryption key for every repository it creates.
@@ -2935,7 +2935,7 @@ the provider decrypts the object for that reader. Do not change the
 **3. The drill reports `restore RTO: 32 seconds against a target of
 300`. Name three things that figure leaves out.**
 
-<details>
+<details markdown="1">
 <summary>Show answer</summary>
 
 Step 7 times one thing: the restore of one namespace, in a cluster that
@@ -2958,7 +2958,7 @@ much was written after the backup is the recovery point, a separate number.
 `p08-06-reader` is NotFound. What does the binding grant now, and what is
 the risk later?**
 
-<details>
+<details markdown="1">
 <summary>Show answer</summary>
 
 Nothing. The binding restores with the namespace, but the ClusterRole is
@@ -2979,7 +2979,7 @@ uses.
 
 **5. Why is the second cluster's backup location `ReadOnly`?**
 
-<details>
+<details markdown="1">
 <summary>Show answer</summary>
 
 The second cluster only restores. Step 8 shows its location with the access
@@ -2994,7 +2994,7 @@ source. The migration page recommends the same setting,
 **6. When do you rebind a claim by hand, and when do you use pv-migrate?
 What does each leave behind?**
 
-<details>
+<details markdown="1">
 <summary>Show answer</summary>
 
 Rebind when the data can stay on the same volume and only the claim or class
@@ -3017,7 +3017,7 @@ volumes hold the same database files.
 **7. pv-migrate with `--non-root` failed with `Permission denied (13)`. Why,
 and what is the least change that fixes it without root?**
 
-<details>
+<details markdown="1">
 <summary>Show answer</summary>
 
 The source files belong to UID 999. With `--non-root`, pv-migrate starts the

@@ -2272,75 +2272,75 @@ Day-to-day ops checklist (the cadence is healthy when all seven are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **What does the chapter call the "no one owns ops" anti-pattern, and what's the defence?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The cadence (weekly cost / biweekly capacity / weekly on-call / monthly postmortem) is on paper but no one actually runs the Monday cost review, nobody runs the Friday on-call review, the monthly postmortem review slips three months. The defence: an explicit **rota** with names attached to each cadence point. Platform lead owns Monday cost review; on-call primary owns Friday on-call review; platform lead owns monthly postmortem review. The rule: names attached to each cadence point; no name = no review = no discipline. A cadence with no owner is no cadence.
+    The cadence (weekly cost / biweekly capacity / weekly on-call / monthly postmortem) is on paper but no one actually runs the Monday cost review, nobody runs the Friday on-call review, the monthly postmortem review slips three months. The defence: an explicit **rota** with names attached to each cadence point. Platform lead owns Monday cost review; on-call primary owns Friday on-call review; platform lead owns monthly postmortem review. The rule: names attached to each cadence point; no name = no review = no discipline. A cadence with no owner is no cadence.
 
-   </details>
+    </details>
 
 2. **A team has been at 75% toil for two quarters. The platform lead says "we'll automate that later." What's the chapter's view of that response?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   "We'll automate that later" is one of the three production traps named in the chapter. 75% toil for two quarters means the toil itself is a platform feature gap: something is missing that's forcing humans to intervene repeatedly. The fix isn't more individual effort; it's scheduling a **toil-reduction sprint**: identify the top three toilsome recurring tasks (manual cert rotation, manual scale events, manual dashboard updates), invest engineering time to automate them out. The 40/60 toil-to-feature ratio (mature) or 60/40 (greenfield) is the target; >60% for two quarters triggers a toil-reduction sprint as a quarter-level deliverable. "Later" without a date is the failure mode.
+    "We'll automate that later" is one of the three production traps named in the chapter. 75% toil for two quarters means the toil itself is a platform feature gap: something is missing that's forcing humans to intervene repeatedly. The fix isn't more individual effort; it's scheduling a **toil-reduction sprint**: identify the top three toilsome recurring tasks (manual cert rotation, manual scale events, manual dashboard updates), invest engineering time to automate them out. The 40/60 toil-to-feature ratio (mature) or 60/40 (greenfield) is the target; >60% for two quarters triggers a toil-reduction sprint as a quarter-level deliverable. "Later" without a date is the failure mode.
 
-   </details>
+    </details>
 
 3. **The capacity review surfaces a NodePool consistently at 75% utilization. The team's first instinct is to enable Cluster Autoscaler alongside Karpenter as a "safety net." What does the chapter recommend?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Don't. Running both Karpenter and Cluster Autoscaler doubles operational complexity for no gain. Karpenter already provisions nodes directly via the EC2 API, which is what Cluster Autoscaler does but more efficiently. The right answer for 75% utilization is **bump the pool's `limits.cpu` / `limits.memory`** in the Karpenter NodePool spec: that's safe because Karpenter still consolidates when load drops. The only case where you'd run both is a transition period (weeks, not months) migrating from CA to Karpenter where legacy ASG-based pools need CA while Karpenter takes over the rest. The chapter's discipline: "almost never" enable Cluster Autoscaler with Karpenter; pick one autoscaler per cluster.
+    Don't. Running both Karpenter and Cluster Autoscaler doubles operational complexity for no gain. Karpenter already provisions nodes directly via the EC2 API, which is what Cluster Autoscaler does but more efficiently. The right answer for 75% utilization is **bump the pool's `limits.cpu` / `limits.memory`** in the Karpenter NodePool spec: that's safe because Karpenter still consolidates when load drops. The only case where you'd run both is a transition period (weeks, not months) migrating from CA to Karpenter where legacy ASG-based pools need CA while Karpenter takes over the rest. The chapter's discipline: "almost never" enable Cluster Autoscaler with Karpenter; pick one autoscaler per cluster.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: run the Monday cost-review for the bookstore platform; open OpenCost + AWS Budgets, compare last week's spend, post the three numbers (total spend, $/tenant top-5, biggest WoW delta) in the team channel.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The total-spend number should match within ~24h-lag of Cost Explorer's reported figure. The $/tenant top-5 surfaces who's actually consuming compute: if the top tenant is "platform" (cluster-internals like Argo CD, Prometheus, Falco) that's expected; if it's a customer tenant with 5x the typical share, that's the conversation. The biggest WoW delta catches the surprises: a new test cluster someone spun up, a Karpenter pool that drifted up, an EBS snapshot lifecycle that's accumulating. The exercise's value isn't the numbers themselves; it's that **someone looks every Monday**: surprises caught in week 1 are usually cheaper to fix than the same surprises caught in week 4, because they have had less time to spread.
+    The total-spend number should match within ~24h-lag of Cost Explorer's reported figure. The $/tenant top-5 surfaces who's actually consuming compute: if the top tenant is "platform" (cluster-internals like Argo CD, Prometheus, Falco) that's expected; if it's a customer tenant with 5x the typical share, that's the conversation. The biggest WoW delta catches the surprises: a new test cluster someone spun up, a Karpenter pool that drifted up, an EBS snapshot lifecycle that's accumulating. The exercise's value isn't the numbers themselves; it's that **someone looks every Monday**: surprises caught in week 1 are usually cheaper to fix than the same surprises caught in week 4, because they have had less time to spread.
 
-   </details>
+    </details>
 
 5. **A privileged namespace has a security exception with a 12-month
    expiry. Nobody renewed it or removed it. What catches it, and what must an
    entry carry?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The monthly review. It renews or removes every exception that expires
-   before the next review. An entry must carry a reason and an expiry date no
-   more than 12 months out. This guide's CI runs `make gates-registry`, which
-   fails an entry whose expiry has passed, so the registry cannot rot
-   silently. Renew with a new reason, or remove the exception and bring the
-   namespace back to `restricted`.
+    The monthly review. It renews or removes every exception that expires
+    before the next review. An entry must carry a reason and an expiry date no
+    more than 12 months out. This guide's CI runs `make gates-registry`, which
+    fails an entry whose expiry has passed, so the registry cannot rot
+    silently. Renew with a new reason, or remove the exception and bring the
+    namespace back to `restricted`.
 
-   </details>
+    </details>
 
 6. **An alert is firing, the mode is `enforce`, and the receiver records
    `refused-rate-limit`. What does that tell you, and what do you do?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The rate limit refused a second real run inside its window. The alert
-   fired again after a real run, so that run did not fix the cause, or the
-   cause came back (6h). Do not raise the limit to make the page stop.
-   Read the Job's log and find the cause in the worker, then fix that.
-   The refusal is the
-   signal for the sprint: a repeat page after a successful run is toil
-   that the record now shows.
+    The rate limit refused a second real run inside its window. The alert
+    fired again after a real run, so that run did not fix the cause, or the
+    cause came back (6h). Do not raise the limit to make the page stop.
+    Read the Job's log and find the cause in the worker, then fix that.
+    The refusal is the
+    signal for the sprint: a repeat page after a successful run is toil
+    that the record now shows.
 
-   </details>
+    </details>
 
 7. **Why can the receiver not approve its own destructive run, and where
    does the approval's author appear?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The receiver's ServiceAccount has no `create` on ConfigMaps in the
-   approvals namespace, so the API server refuses its call (6i). Only the
-   approver identity can create an approval there, and one approval is
-   good for one run (6i). The approval object
-   holds the runbook and a reason, not the author. The author is in the
-   API server audit log, if one is enabled, which records the user behind
-   each request. The lab did not enable one. See
-   [15.09](09-hotfix-workflow-and-breakglass.md) for building one.
+    The receiver's ServiceAccount has no `create` on ConfigMaps in the
+    approvals namespace, so the API server refuses its call (6i). Only the
+    approver identity can create an approval there, and one approval is
+    good for one run (6i). The approval object
+    holds the runbook and a reason, not the author. The author is in the
+    API server audit log, if one is enabled, which records the user behind
+    each request. The lab did not enable one. See
+    [15.09](09-hotfix-workflow-and-breakglass.md) for building one.
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -3370,107 +3370,107 @@ spec:
 
 1. **Why can't the `compositeTypeRef` of an existing Composition be edited,
    and what do you do instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The field is immutable. The API server refused the edit in step 5. Instead,
-   create a new Composition whose `compositeTypeRef` names the new XRD version,
-   point the requests at it through `spec.crossplane.compositionRef`, and
-   delete the old Composition once nothing uses it.
+    The field is immutable. The API server refused the edit in step 5. Instead,
+    create a new Composition whose `compositeTypeRef` names the new XRD version,
+    point the requests at it through `spec.crossplane.compositionRef`, and
+    delete the old Composition once nothing uses it.
 
-   </details>
+    </details>
 
 2. **A request is held on revision 1. Which policy holds it, and how do you
    pin it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The `Manual` update policy holds it. An `Automatic` request would have moved
-   to the newest revision. To pin it, patch
-   `spec.crossplane.compositionRevisionRef.name` to the revision you want, as
-   step 6 does. The Deployment then takes that revision's arguments.
+    The `Manual` update policy holds it. An `Automatic` request would have moved
+    to the newest revision. To pin it, patch
+    `spec.crossplane.compositionRevisionRef.name` to the revision you want, as
+    step 6 does. The Deployment then takes that revision's arguments.
 
-   </details>
+    </details>
 
 3. **What does a `diff` exit status of 1 mean in the render check?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The candidate render differs from the committed golden file. Step 7 changed
-   one rendered argument from `--max-num-seqs=8` to `--max-num-seqs=16`. In CI
-   that fails the pull request, and a reviewer decides whether the change is
-   correct before the golden file is updated.
+    The candidate render differs from the committed golden file. Step 7 changed
+    one rendered argument from `--max-num-seqs=8` to `--max-num-seqs=16`. In CI
+    that fails the pull request, and a reviewer decides whether the change is
+    correct before the golden file is updated.
 
-   </details>
+    </details>
 
 4. **The trace says only "Unready resources: deployment". Why, and where is
    the cause?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The trace reports the rollup of the composed tree. It says which child is
-   not ready, not why. The cause is on the Deployment's ReplicaFailure
-   condition, which in step 9 named the GPU quota that refused the pod. Read
-   that condition with the `kubectl` command in the Quick Reference.
+    The trace reports the rollup of the composed tree. It says which child is
+    not ready, not why. The cause is on the Deployment's ReplicaFailure
+    condition, which in step 9 named the GPU quota that refused the pod. Read
+    that condition with the `kubectl` command in the Quick Reference.
 
-   </details>
+    </details>
 
 5. **What does a Usage block, and what does it not?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A Usage makes the webhook refuse a delete of the target while the Usage
-   exists. It does not stop other changes to the target. Anyone who can delete
-   the Usage can remove the block, which step 8 did after the refused delete,
-   so the Usage's own RBAC matters. And the block holds only as far as the
-   webhook is reachable, which depends on its failure policy.
+    A Usage makes the webhook refuse a delete of the target while the Usage
+    exists. It does not stop other changes to the target. Anyone who can delete
+    the Usage can remove the block, which step 8 did after the refused delete,
+    so the Usage's own RBAC matters. And the block holds only as far as the
+    webhook is reachable, which depends on its failure policy.
 
-   </details>
+    </details>
 
 6. **Why is the RBAC manager off in the lab, and what does the chart
    ClusterRole still grant?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Without the RBAC manager, Crossplane may compose only the kinds you grant
-   yourself, through a ClusterRole of your own. That is the point of the lab.
-   The chart's own ClusterRole still grants rights the composing controller
-   does not need, and step 9 showed that the Crossplane service account can
-   `get secrets -A`. Review that grant, and narrow it first.
+    Without the RBAC manager, Crossplane may compose only the kinds you grant
+    yourself, through a ClusterRole of your own. That is the point of the lab.
+    The chart's own ClusterRole still grants rights the composing controller
+    does not need, and step 9 showed that the Crossplane service account can
+    `get secrets -A`. Review that grant, and narrow it first.
 
-   </details>
+    </details>
 
 7. **Why is kro's default `rbac.mode` a risk?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The default is `unrestricted`, which gives kro full access to all resources
-   cluster-wide. A bad RGD, or a compromised kro pod, then reaches Secrets and
-   every other kind. In `aggregation` mode, step 11 showed that kro cannot
-   `get secrets -A`. Set the mode explicitly rather than trusting the default.
+    The default is `unrestricted`, which gives kro full access to all resources
+    cluster-wide. A bad RGD, or a compromised kro pod, then reaches Secrets and
+    every other kind. In `aggregation` mode, step 11 showed that kro cannot
+    `get secrets -A`. Set the mode explicitly rather than trusting the default.
 
-   </details>
+    </details>
 
 8. **What happens to Score output in a `restricted` namespace, and where does
    the baseline belong?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `restricted` checks `runAsNonRoot`, the seccomp profile,
-   `allowPrivilegeEscalation: false` and dropped capabilities. A plain Score
-   workload sets none of them. Step 12 shows the API server accepting the
-   Deployment with a warning, because Pod Security admission enforces on Pods
-   and only warns on workload resources, so the Pods it makes would be
-   refused. The baseline belongs in the platform's layer, not in each team's
-   Score file. A score-k8s patch template adds the security context to every
-   generated manifest, as its README describes, and the dry run then prints no
-   warning.
+    `restricted` checks `runAsNonRoot`, the seccomp profile,
+    `allowPrivilegeEscalation: false` and dropped capabilities. A plain Score
+    workload sets none of them. Step 12 shows the API server accepting the
+    Deployment with a warning, because Pod Security admission enforces on Pods
+    and only warns on workload resources, so the Pods it makes would be
+    refused. The baseline belongs in the platform's layer, not in each team's
+    Score file. A score-k8s patch template adds the security context to every
+    generated manifest, as its README describes, and the dry run then prints no
+    warning.
 
-   </details>
+    </details>
 
 9. **When does an operator beat a composition?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   An operator wins when the reconciliation is imperative: when the logic
-   branches on the results of calls to an API that a template cannot express.
-   A composition wins when the output is a set of known kinds that can be
-   written as a pipeline of templates and functions. The trade-off is laid out
-   in [chapter 13.02][c1302], and the operator side is in
-   [chapter 11.02][c1102].
+    An operator wins when the reconciliation is imperative: when the logic
+    branches on the results of calls to an API that a template cannot express.
+    A composition wins when the output is a set of known kinds that can be
+    written as a pipeline of templates and functions. The trade-off is laid out
+    in [chapter 13.02][c1302], and the operator side is in
+    [chapter 11.02][c1102].
 
-   </details>
+    </details>
 
 ## Further reading
 

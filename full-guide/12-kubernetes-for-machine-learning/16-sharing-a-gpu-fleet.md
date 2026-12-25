@@ -1819,78 +1819,78 @@ spec:
 1. In step 6, team-b's `b1` waited although team-b had unused quota of its
    own. Why, and what single field changed it in step 7?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-team-a held 6 GPUs, 2 of them borrowed from team-b's quota, so only 2 were
-free and `b1` needed 4. `reclaimWithinCohort` was `Never`, so Kueue evicted
-nothing. Patching it to `Any` evicted `a1` with `InCohortReclamation`, team-a
-fell back to 4 and `b1` was admitted.
+    team-a held 6 GPUs, 2 of them borrowed from team-b's quota, so only 2 were
+    free and `b1` needed 4. `reclaimWithinCohort` was `Never`, so Kueue evicted
+    nothing. Patching it to `Any` evicted `a1` with `InCohortReclamation`, team-a
+    fell back to 4 and `b1` was admitted.
 
-</details>
+    </details>
 
 2. Classic preemption left team-a with 6 GPUs and team-b with 2, and fair
    sharing gave 4 and 4. Why, and what did a weight of 3 on team-b change?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-Under classic preemption, reclaim fires only when the incoming Workload fits
-its own nominal quota. team-b was at 2 after one reclaim, the rest would need
-to borrow, and `borrowWithinCohort` is `Never`, so they waited. Fair sharing
-compares the queues' weighted shares, and the recording shows it settling at
-250 each, so team-b got a claim on the cohort although it arrived late. A
-weight of 3 on team-b moved the allocation to 2 and 6 without touching either
-nominal quota.
+    Under classic preemption, reclaim fires only when the incoming Workload fits
+    its own nominal quota. team-b was at 2 after one reclaim, the rest would need
+    to borrow, and `borrowWithinCohort` is `Never`, so they waited. Fair sharing
+    compares the queues' weighted shares, and the recording shows it settling at
+    250 each, so team-b got a claim on the cohort although it arrived late. A
+    weight of 3 on team-b moved the allocation to 2 and 6 without touching either
+    nominal quota.
 
-</details>
+    </details>
 
 3. What does Kueue do when a `ProvisioningRequest` is marked `Failed=true`,
    and what does `Provisioned=true` do after the Workload is admitted?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-On `Failed=true` Kueue releases the quota the Workload reserved and starts the
-admission cycle again, after the retry backoff. The lab saw the Workload go
-back to Pending and a second request, `-capacity-2`, appear. Both conditions
-affect only Workloads that are not yet admitted, so after admission a change to
-them does nothing.
+    On `Failed=true` Kueue releases the quota the Workload reserved and starts the
+    admission cycle again, after the retry backoff. The lab saw the Workload go
+    back to Pending and a second request, `-capacity-2`, appear. Both conditions
+    affect only Workloads that are not yet admitted, so after admission a change to
+    them does nothing.
 
-</details>
+    </details>
 
 4. Security: what may the manager's worker credential do, how did the lab
    check it, and what is the blast radius if the Secret leaks?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-The ServiceAccount may create and delete Jobs and Workloads and read the queue
-objects, cluster-wide, because the lab binds the role with a
-ClusterRoleBinding. `kubectl auth can-i` answered yes for Jobs and Workloads in
-the team namespace and no for Secrets, ClusterRoles and Nodes. A leaked
-kubeconfig lets its holder run Pods on that worker, in any namespace that its
-admission policy and Pod Security default do not cover, until the one hour
-token expires. The worker's admission policy and Pod Security default are the
-limit, and the credential reaches no other cluster. The manager's Secret
-namespace holds one such credential for every worker, so it needs the same
-care.
+    The ServiceAccount may create and delete Jobs and Workloads and read the queue
+    objects, cluster-wide, because the lab binds the role with a
+    ClusterRoleBinding. `kubectl auth can-i` answered yes for Jobs and Workloads in
+    the team namespace and no for Secrets, ClusterRoles and Nodes. A leaked
+    kubeconfig lets its holder run Pods on that worker, in any namespace that its
+    admission policy and Pod Security default do not cover, until the one hour
+    token expires. The worker's admission policy and Pod Security default are the
+    limit, and the credential reaches no other cluster. The manager's Secret
+    namespace holds one such credential for every worker, so it needs the same
+    care.
 
-</details>
+    </details>
 
 5. After the worker disappears, how long does the Workload stay Ready, and why
    might the queue still show quota reserved?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-It stays Ready for `workerLostTimeout`, 30 seconds in the lab and 15 minutes
-by default. In the recording the check read Pending from the 30 second
-sample. At 91 seconds the queue still showed 2 reserved and the Job still
-showed `status.active` 1. The recording does not explain either number, so
-measure the behaviour on your own installation.
+    It stays Ready for `workerLostTimeout`, 30 seconds in the lab and 15 minutes
+    by default. In the recording the check read Pending from the 30 second
+    sample. At 91 seconds the queue still showed 2 reserved and the Job still
+    showed `status.active` 1. The recording does not explain either number, so
+    measure the behaviour on your own installation.
 
-</details>
+    </details>
 
 ## Further reading
 

@@ -2753,104 +2753,104 @@ spec:
 
 1. **The Bookstore rule from 07.03 found one finding on the vulnerable service.
    The taint rule found the SQL injection that it missed. Why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The older rule matches a query that is joined inside the call, as in
-   `db.Query(a + b)`. The vulnerable route builds the query in a variable
-   first and calls `db.Query(query)`, so the call has no `+` and the rule does
-   not match. The taint rule marks the request value at its source and follows
-   it through the assignments to the sink, so the shape of the call does not
-   matter. It reported six findings on the vulnerable service, against one
-   for the older rules.
+    The older rule matches a query that is joined inside the call, as in
+    `db.Query(a + b)`. The vulnerable route builds the query in a variable
+    first and calls `db.Query(query)`, so the call has no `+` and the rule does
+    not match. The taint rule marks the request value at its source and follows
+    it through the assignments to the sink, so the shape of the call does not
+    matter. It reported six findings on the vulnerable service, against one
+    for the older rules.
 
-   </details>
+    </details>
 
 2. **The rule tests said `5/6: 1 unit tests did not pass` after the `ruleid`
    annotation on the SQL line was changed to `ok`. What does an `ok`
    annotation protect against, and what does the failure say?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   An `ok` line protects against a rule that fires on code the author
-   says is safe, which is a false positive. Here the annotation was put on
-   a line that is vulnerable, so the rule fired where the test said it
-   should not, and the test failed. The failure says the rule still finds the
-   flaw, and it is the annotation that is wrong. The other five tests had
-   their annotations right, so five of six passed. The run exited 1, so a
-   wrong annotation stops the change instead of passing silently.
+    An `ok` line protects against a rule that fires on code the author
+    says is safe, which is a false positive. Here the annotation was put on
+    a line that is vulnerable, so the rule fired where the test said it
+    should not, and the test failed. The failure says the rule still finds the
+    flaw, and it is the annotation that is wrong. The other five tests had
+    their annotations right, so five of six passed. The run exited 1, so a
+    wrong annotation stops the change instead of passing silently.
 
-   </details>
+    </details>
 
 3. **The baseline gate printed one finding although the tree has seven. What
    does that tell you, and what does a shallow clone do to the gate?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Six of the seven findings were already in the baseline commit, so the gate
-   accepted them and failed only on the route the change added. A shallow
-   clone may not hold the baseline commit. The CLI reference says Semgrep
-   aborts when the hash does not exist, so the gate stops, and a stopped
-   gate must count as a failure and not as a pass. Set `fetch-depth: 0`.
+    Six of the seven findings were already in the baseline commit, so the gate
+    accepted them and failed only on the route the change added. A shallow
+    clone may not hold the baseline commit. The CLI reference says Semgrep
+    aborts when the hash does not exist, so the gate stops, and a stopped
+    gate must count as a failure and not as a pass. Set `fetch-depth: 0`.
 
-   </details>
+    </details>
 
 4. **A `nosemgrep` comment has no reason. What stops the merge, and what does
    Semgrep do with the comment itself?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The suppression check stops the merge. On the lab's file it printed
-   `no reason=` for the line and exited 1. Semgrep does not check the reason.
-   It honours the comment and hides the finding; with `--disable-nosem` the
-   same file gave 4 findings where the default run gave 1. The OSS CLI prints
-   nothing for the suppressed finding. The record exists only if you keep the
-   suppression comments, which the check reads, or use Semgrep AppSec Platform,
-   which marks the finding Ignored.
+    The suppression check stops the merge. On the lab's file it printed
+    `no reason=` for the line and exited 1. Semgrep does not check the reason.
+    It honours the comment and hides the finding; with `--disable-nosem` the
+    same file gave 4 findings where the default run gave 1. The OSS CLI prints
+    nothing for the suppressed finding. The record exists only if you keep the
+    suppression comments, which the check reads, or use Semgrep AppSec Platform,
+    which marks the finding Ignored.
 
-   </details>
+    </details>
 
 5. **The SSRF request to `https://kubernetes.default.svc/version` succeeded and
    the one to `/secrets` returned 403. What does each tell you, and what do
    you change in the cluster and in the code?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `/version` answered because `system:public-info-viewer` grants it to
-   unauthenticated callers, and the fetcher had no token, so its request
-   reached the API server as `system:anonymous`. The 403 on the secrets shows
-   that authorization refused the anonymous read, so no secret was disclosed.
-   The request still left the pod, so the refusal is a backstop, not the fix.
-   In the cluster, the default-deny egress policy stopped the fetcher reaching
-   `kubernetes.default.svc`, and the lab's request timed out. In the code, the
-   host allow-list refused the same URL with 403 `host not allowed`. Turning
-   anonymous access off with `--anonymous-auth=false` is a cluster-wide
-   change that the lab did not test.
+    `/version` answered because `system:public-info-viewer` grants it to
+    unauthenticated callers, and the fetcher had no token, so its request
+    reached the API server as `system:anonymous`. The 403 on the secrets shows
+    that authorization refused the anonymous read, so no secret was disclosed.
+    The request still left the pod, so the refusal is a backstop, not the fix.
+    In the cluster, the default-deny egress policy stopped the fetcher reaching
+    `kubernetes.default.svc`, and the lab's request timed out. In the code, the
+    host allow-list refused the same URL with 403 `host not allowed`. Turning
+    anonymous access off with `--anonymous-auth=false` is a cluster-wide
+    change that the lab did not test.
 
-   </details>
+    </details>
 
 6. **A listed host resolved to loopback. Which layer refused it, and what attack
    is that layer for?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The second layer. The request got past the host check, since the answer was
-   HTTP 502 with `upstream error` and not the 403 `host not allowed`. The
-   refusal came when the dialer checked the address after resolution. The
-   attack is DNS rebinding: a name the host check allows, which later resolves
-   to an internal address. Checking the name alone cannot stop it. The lab ran
-   only the loopback case, and the check refuses loopback, link-local and
-   unspecified addresses, so say which addresses your own check must refuse.
+    The second layer. The request got past the host check, since the answer was
+    HTTP 502 with `upstream error` and not the 403 `host not allowed`. The
+    refusal came when the dialer checked the address after resolution. The
+    attack is DNS rebinding: a name the host check allows, which later resolves
+    to an internal address. Checking the name alone cannot stop it. The lab ran
+    only the loopback case, and the check refuses loopback, link-local and
+    unspecified addresses, so say which addresses your own check must refuse.
 
-   </details>
+    </details>
 
 7. **Bandit reported nothing about `joblib.load`. What do you do?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Do not read the silence as a pass. Bandit's B301 covers pickle and the
-   modules that wrap it, and its documentation does not mention joblib. Write
-   a Semgrep rule for `joblib.load`, with `ruleid` and `ok` tests, and run it on
-   the model server. The lab's rule found the call at
-   `ml/serve/predictor.py:97`. The weakness is CWE-502, under OWASP A08.
-   Check the origin of the model artifact before it is loaded, as
-   [Part 12 ch.06][mlserve] does. Then put the rule in the pipeline, so the
-   next change is checked too.
+    Do not read the silence as a pass. Bandit's B301 covers pickle and the
+    modules that wrap it, and its documentation does not mention joblib. Write
+    a Semgrep rule for `joblib.load`, with `ruleid` and `ok` tests, and run it on
+    the model server. The lab's rule found the call at
+    `ml/serve/predictor.py:97`. The weakness is CWE-502, under OWASP A08.
+    Check the origin of the model artifact before it is loaded, as
+    [Part 12 ch.06][mlserve] does. Then put the rule in the pipeline, so the
+    next change is checked too.
 
-   </details>
+    </details>
 
 ## Further reading
 

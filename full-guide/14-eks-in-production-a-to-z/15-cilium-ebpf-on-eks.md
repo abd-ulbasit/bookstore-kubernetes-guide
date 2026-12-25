@@ -1077,38 +1077,38 @@ Cilium-on-EKS checklist (the production setup is right when all six are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **When does the chapter say Cilium is the right call on EKS, and when does VPC-CNI win?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Cilium wins when you need L7 NetworkPolicy without a full service mesh, you're at >1000 Services where kube-proxy iptables performance hurts, or you want Hubble's flow visibility. VPC-CNI wins when you need its AWS-specific features (Pod security groups, secondary CIDR via custom networking, native VPC IPv6 from the AWS pool), or you have AWS-side network patterns that assume Pod IPs are VPC-routable end-to-end. The "majority of clusters" sit on VPC-CNI happily; Cilium is for the workload-specific cases where its strengths matter.
+    Cilium wins when you need L7 NetworkPolicy without a full service mesh, you're at >1000 Services where kube-proxy iptables performance hurts, or you want Hubble's flow visibility. VPC-CNI wins when you need its AWS-specific features (Pod security groups, secondary CIDR via custom networking, native VPC IPv6 from the AWS pool), or you have AWS-side network patterns that assume Pod IPs are VPC-routable end-to-end. The "majority of clusters" sit on VPC-CNI happily; Cilium is for the workload-specific cases where its strengths matter.
 
-   </details>
+    </details>
 
 2. **A team decides to swap VPC-CNI for Cilium during a Monday-morning maintenance window. They run `helm install cilium` on a live cluster with VPC-CNI still installed. What happens?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Two active CNIs on one node is the failure mode: expect Pod networking to
-   break during the overlap. The chapter's runbook never runs both. It takes a
-   Velero backup, removes `vpc-cni` from `cluster_addons` and the kube-proxy
-   add-on from `addons.tf`, applies, labels `kube-system` privileged, installs
-   Cilium with ENI IPAM, and drains the nodes one at a time so Karpenter
-   replaces them with Cilium-only nodes. Greenfield avoids the problem:
-   install Cilium before the first node joins.
+    Two active CNIs on one node is the failure mode: expect Pod networking to
+    break during the overlap. The chapter's runbook never runs both. It takes a
+    Velero backup, removes `vpc-cni` from `cluster_addons` and the kube-proxy
+    add-on from `addons.tf`, applies, labels `kube-system` privileged, installs
+    Cilium with ENI IPAM, and drains the nodes one at a time so Karpenter
+    replaces them with Cilium-only nodes. Greenfield avoids the problem:
+    install Cilium before the first node joins.
 
-   </details>
+    </details>
 
 3. **A workload owner asks for a NetworkPolicy that says "frontend can call catalog's `/api/books` GET but not POST." Why can't they do it with stock NetworkPolicy + VPC-CNI?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Stock `networking.k8s.io/NetworkPolicy` is L3/L4 only: it can express "frontend Pods can talk to catalog Pods on port 8080" but nothing about HTTP methods, paths, or headers. Path-level + method-level enforcement is L7, which requires either a service mesh (Istio AuthorizationPolicy) or Cilium's `CiliumNetworkPolicy` with the L7 HTTP rules block. The chapter's example shows the exact `CiliumNetworkPolicy` DSL: `toPorts.rules.http.method: "GET"`, `toPorts.rules.http.path: "/api/books"`. The method and path checks run in the per-node Envoy proxy that eBPF redirects matching traffic to; the port check stays in eBPF.
+    Stock `networking.k8s.io/NetworkPolicy` is L3/L4 only: it can express "frontend Pods can talk to catalog Pods on port 8080" but nothing about HTTP methods, paths, or headers. Path-level + method-level enforcement is L7, which requires either a service mesh (Istio AuthorizationPolicy) or Cilium's `CiliumNetworkPolicy` with the L7 HTTP rules block. The chapter's example shows the exact `CiliumNetworkPolicy` DSL: `toPorts.rules.http.method: "GET"`, `toPorts.rules.http.path: "/api/books"`. The method and path checks run in the per-node Envoy proxy that eBPF redirects matching traffic to; the port check stays in eBPF.
 
-   </details>
+    </details>
 
 4. **Hands-on extension : on a Cilium-enabled cluster, deploy two Pods (`A` and `B`), apply a default-deny CiliumNetworkPolicy, then watch Hubble (`hubble observe --pod A`) while curling B from A.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Hubble streams the dropped flow events in real time: source identity (the A Pod's labels), destination identity (the B Pod), L4 (TCP:80), and verdict (DROPPED by Cilium policy). Without Hubble, you'd see a connection timeout on the curl with no signal about who dropped it. Hubble's flow stream answers "what just happened between Pod A and Pod B?" in seconds; VPC Flow Logs record traffic at network interfaces and carry no Pod names.
+    Hubble streams the dropped flow events in real time: source identity (the A Pod's labels), destination identity (the B Pod), L4 (TCP:80), and verdict (DROPPED by Cilium policy). Without Hubble, you'd see a connection timeout on the curl with no signal about who dropped it. Hubble's flow stream answers "what just happened between Pod A and Pod B?" in seconds; VPC Flow Logs record traffic at network interfaces and carry no Pod names.
 
-   </details>
+    </details>
 
 ## Further reading
 

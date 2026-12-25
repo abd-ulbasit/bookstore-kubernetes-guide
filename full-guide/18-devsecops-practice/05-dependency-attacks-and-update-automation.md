@@ -2123,148 +2123,148 @@ Checklist before a dependency change merges:
 
 1. **A clean `npm audit` and a clean `trivy fs` ran on the package from
    Part 4. Why do they say nothing about it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Both tools match the package's name and version against a list of
-   advisories. A package that no advisory names matches nothing, so the scan
-   comes back clean. The list learns about a malicious package only after
-   someone reports it, and every case this chapter relies on shows that lag.
-   The xz backdoor was public on 2024-03-29 ([CVE-2024-3094][nvd-xz]), and one
-   part of it lived only in the distributed tarballs, not in git
-   ([oss-security post][oss-xz]). The Go typosquat `github.com/boltdb-go/bolt`
-   was uploaded in November 2021, and the Go vulnerability database catalogued
-   it as [GO-2025-3451][go-2025-3451] on 2025-02-05. Shai-Hulud compromised
-   over 500 npm packages before [CISA's alert][cisa-npm] of 2025-09-23
-   described it.
+    Both tools match the package's name and version against a list of
+    advisories. A package that no advisory names matches nothing, so the scan
+    comes back clean. The list learns about a malicious package only after
+    someone reports it, and every case this chapter relies on shows that lag.
+    The xz backdoor was public on 2024-03-29 ([CVE-2024-3094][nvd-xz]), and one
+    part of it lived only in the distributed tarballs, not in git
+    ([oss-security post][oss-xz]). The Go typosquat `github.com/boltdb-go/bolt`
+    was uploaded in November 2021, and the Go vulnerability database catalogued
+    it as [GO-2025-3451][go-2025-3451] on 2025-02-05. Shai-Hulud compromised
+    over 500 npm packages before [CISA's alert][cisa-npm] of 2025-09-23
+    described it.
 
-   A clean result means "no advisory yet". It does not mean the package is
-   clean. Judge a new package by what it does when installed and by what its
-   source changed, and keep the scanner for the advisories it actually has.
+    A clean result means "no advisory yet". It does not mean the package is
+    clean. Judge a new package by what it does when installed and by what its
+    source changed, and keep the scanner for the advisories it actually has.
 
-   </details>
+    </details>
 
 2. **pip installed 99.0.0 from the public index, although your internal index
    holds 1.2.0 of the same name. What decides that, and which two settings
    remove the choice?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   pip searches every index you give it, with no priority between them. It
-   then takes the best match by version number, so 99.0.0 from the public index
-   beats 1.2.0 from the internal one. pip's own documentation calls
-   `--extra-index-url` unsafe for packages that are not in the main repository,
-   because an attacker can publish a public package with the same name, and
-   that one may be chosen instead of the private package
-   ([pip install][pip-install]).
+    pip searches every index you give it, with no priority between them. It
+    then takes the best match by version number, so 99.0.0 from the public index
+    beats 1.2.0 from the internal one. pip's own documentation calls
+    `--extra-index-url` unsafe for packages that are not in the main repository,
+    because an attacker can publish a public package with the same name, and
+    that one may be chosen instead of the private package
+    ([pip install][pip-install]).
 
-   Either of two settings removes the choice:
+    Either of two settings removes the choice:
 
-   - **One index.** Point pip at the internal index only and drop the public
-     one. An internal index that mirrors approved public packages gives pip
-     nothing else to pick from.
-   - **A pin with `==` and a hash.** Hash-checking mode installs only a file
-     whose hash matches the one you recorded, so a 99.0.0 from any index is
-     refused. Hash checking is all or nothing: every requirement and every
-     dependency needs a hash and an `==` pin. See
-     [secure installs][pip-secure].
+    - **One index.** Point pip at the internal index only and drop the public
+      one. An internal index that mirrors approved public packages gives pip
+      nothing else to pick from.
+    - **A pin with `==` and a hash.** Hash-checking mode installs only a file
+      whose hash matches the one you recorded, so a 99.0.0 from any index is
+      refused. Hash checking is all or nothing: every requirement and every
+      dependency needs a hash and an `==` pin. See
+      [secure installs][pip-secure].
 
-   </details>
+    </details>
 
 3. **A proxy served different bytes for a module version that Go had not seen
    before. Go refused them. You set `GOSUMDB=off`, and Go accepted them. What
    was lost, and what did `go.sum` record?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   With the checksum database on, Go checks the hash of a module that has no
-   line in `go.sum` against `sum.golang.org`. That database is a shared,
-   append-only log, so every client sees the same hash for a version. The
-   altered bytes did not match it, so Go refused them.
+    With the checksum database on, Go checks the hash of a module that has no
+    line in `go.sum` against `sum.golang.org`. That database is a shared,
+    append-only log, so every client sees the same hash for a version. The
+    altered bytes did not match it, so Go refused them.
 
-   With `GOSUMDB=off`, Go accepts the hash without checking it anywhere. What
-   was lost is the independent check that these bytes are the ones everybody
-   else received. Nothing else in the chain replaces it. Setting `GOPRIVATE`
-   or `GONOSUMDB` for a path turns the same check off for that path, so look
-   at those too
-   ([checksum database post][go-mirror] and
-   [modules reference][go-auth]).
+    With `GOSUMDB=off`, Go accepts the hash without checking it anywhere. What
+    was lost is the independent check that these bytes are the ones everybody
+    else received. Nothing else in the chain replaces it. Setting `GOPRIVATE`
+    or `GONOSUMDB` for a path turns the same check off for that path, so look
+    at those too
+    ([checksum database post][go-mirror] and
+    [modules reference][go-auth]).
 
-   `go.sum` recorded the hash of the bytes that were accepted, which were the
-   altered ones. From then on the file guards the altered copy, not the
-   release. A later fetch of the real release fails the `go.sum` check, and Go
-   reports that as a security error and deletes the file.
+    `go.sum` recorded the hash of the bytes that were accepted, which were the
+    altered ones. From then on the file guards the altered copy, not the
+    release. A later fetch of the real release fails the `go.sum` check, and Go
+    reports that as a security error and deletes the file.
 
-   </details>
+    </details>
 
 4. **Renovate held 12 of its 24 updates. What does held mean, and why keep
    Helm, Argo CD and Terraform off auto-merge?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Held means the release is younger than the minimum release age in the
-   policy. Renovate waits for it. The update is not dropped. It becomes
-   eligible when the release is old enough
-   ([minimum release age][renovate-age]).
+    Held means the release is younger than the minimum release age in the
+    policy. Renovate waits for it. The update is not dropped. It becomes
+    eligible when the release is old enough
+    ([minimum release age][renovate-age]).
 
-   The policy sets `internalChecksFilter` to `strict`, so a held release gets
-   no branch and no pull request until it has aged, and Renovate shows it on
-   the dependency dashboard. Only with `none` or `flexible` and `automerge`
-   does Renovate open the pull request at once and merge it after the age has
-   passed, with a `renovate/stability-days` status check
-   ([configuration options][renovate-config]). Under either setting the age
-   is a gate on time, not on content. A chart, provider or Argo CD setting
-   that is malicious and older than the window passes it.
+    The policy sets `internalChecksFilter` to `strict`, so a held release gets
+    no branch and no pull request until it has aged, and Renovate shows it on
+    the dependency dashboard. Only with `none` or `flexible` and `automerge`
+    does Renovate open the pull request at once and merge it after the age has
+    passed, with a `renovate/stability-days` status check
+    ([configuration options][renovate-config]). Under either setting the age
+    is a gate on time, not on content. A chart, provider or Argo CD setting
+    that is malicious and older than the window passes it.
 
-   Those three managers change what runs with cluster or cloud rights. Renovate
-   reads Helm chart dependencies, has no default file patterns for Argo CD, so
-   you set your own, and reads Terraform providers and modules. Terraform keeps
-   provider checksums in `.terraform.lock.hcl` and refuses a package that
-   matches none of them. A person should read the diff before that file
-   changes, so these updates stay in review.
+    Those three managers change what runs with cluster or cloud rights. Renovate
+    reads Helm chart dependencies, has no default file patterns for Argo CD, so
+    you set your own, and reads Terraform providers and modules. Terraform keeps
+    provider checksums in `.terraform.lock.hcl` and refuses a package that
+    matches none of them. A person should read the diff before that file
+    changes, so these updates stay in review.
 
-   </details>
+    </details>
 
 5. **An agent's pull request adds a package name that PyPI does not have. A
    second adds a real package whose first release was published yesterday.
    What does the registry check say, and what does it not say?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   For the first name, the check says that no package by that name exists on
-   the index. Models invent package names often enough to matter. Spracklen et
-   al. measured hallucinated-package rates of at least 5.2% for commercial
-   models and 21.7% for open-source ones, across 576,000 code samples and
-   205,474 unique names
-   ([arXiv 2406.10279][arxiv]).
-   The check does not say the name is safe to create. A name that is free today
-   can be registered tomorrow, by someone who saw the same invented name in a
-   model's output. Treat a missing name as a bug in the change, and remove it.
+    For the first name, the check says that no package by that name exists on
+    the index. Models invent package names often enough to matter. Spracklen et
+    al. measured hallucinated-package rates of at least 5.2% for commercial
+    models and 21.7% for open-source ones, across 576,000 code samples and
+    205,474 unique names
+    ([arXiv 2406.10279][arxiv]).
+    The check does not say the name is safe to create. A name that is free today
+    can be registered tomorrow, by someone who saw the same invented name in a
+    model's output. Treat a missing name as a bug in the change, and remove it.
 
-   For the second name, the check says the package exists, when its first
-   release was, and how many releases it has. It does not say the package is
-   benign, that it is the package the author meant, or that its maintainers
-   are who they say. A package a day old with a few releases is the usual shape
-   of a typosquat or a confusion attack. The age and count are signals to
-   weigh, not a verdict. The fields come from the registry: the upload time of
-   each release on PyPI, `time.created` in the npm packument, and the `Time`
-   field in the Go proxy's `.info` file.
+    For the second name, the check says the package exists, when its first
+    release was, and how many releases it has. It does not say the package is
+    benign, that it is the package the author meant, or that its maintainers
+    are who they say. A package a day old with a few releases is the usual shape
+    of a typosquat or a confusion attack. The age and count are signals to
+    weigh, not a verdict. The fields come from the registry: the upload time of
+    each release on PyPI, `time.created` in the npm packument, and the `Time`
+    field in the Go proxy's `.info` file.
 
-   </details>
+    </details>
 
 6. **`helm verify` passed for cert-manager, yet Trivy reports CRITICAL findings
    on the rendered manifests. Are the two results in conflict?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. They answer different questions. `helm verify` checks the chart archive
-   against its `.prov` file and a keyring, so it shows who published those
-   bytes and that they have not changed since. cert-manager publishes a
-   provenance file for its charts and documents the keyring
-   ([Helm provenance][helm-prov], [cert-manager Helm install][cm-helm]).
+    No. They answer different questions. `helm verify` checks the chart archive
+    against its `.prov` file and a keyring, so it shows who published those
+    bytes and that they have not changed since. cert-manager publishes a
+    provenance file for its charts and documents the keyring
+    ([Helm provenance][helm-prov], [cert-manager Helm install][cm-helm]).
 
-   Trivy reads something else: what the chart configures once it is rendered,
-   such as privileges, capabilities and the images that will run. A correctly
-   signed chart can configure a risky setting, and the signature says nothing
-   about that. The reverse holds too. A clean scan says nothing about who
-   published the chart. Use provenance to establish origin and the scan to
-   judge configuration. Neither replaces the other.
+    Trivy reads something else: what the chart configures once it is rendered,
+    such as privileges, capabilities and the images that will run. A correctly
+    signed chart can configure a risky setting, and the signature says nothing
+    about that. The reverse holds too. A clean scan says nothing about who
+    published the chart. Use provenance to establish origin and the scan to
+    judge configuration. Neither replaces the other.
 
-   </details>
+    </details>
 
 ## Further reading
 

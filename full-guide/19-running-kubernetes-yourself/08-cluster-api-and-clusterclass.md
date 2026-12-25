@@ -2720,112 +2720,112 @@ metadata:
 
 1. **Why is `capd-system` the only privileged namespace in this lab, and what
    does the Docker socket give?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Docker provider's controller, `capd-manager`, creates the containers
-   that act as nodes. It runs privileged and mounts `/var/run/docker.sock`
-   from the host as a `hostPath`. The other three provider Deployments carry
-   a restricted-compatible securityContext (`runAsNonRoot`, drop `ALL`,
-   `seccompProfile` `RuntimeDefault`), so they admit under the cluster
-   default. The socket is the part to worry about. Whoever can send requests
-   to the Docker daemon can start a container with any mount and any
-   privilege, which is root on the host. That is why the namespace is
-   privileged, why its `audit` and `warn` labels stay at `restricted`, and why
-   the Docker provider is for development only.
+    The Docker provider's controller, `capd-manager`, creates the containers
+    that act as nodes. It runs privileged and mounts `/var/run/docker.sock`
+    from the host as a `hostPath`. The other three provider Deployments carry
+    a restricted-compatible securityContext (`runAsNonRoot`, drop `ALL`,
+    `seccompProfile` `RuntimeDefault`), so they admit under the cluster
+    default. The socket is the part to worry about. Whoever can send requests
+    to the Docker daemon can start a container with any mount and any
+    privilege, which is root on the host. That is why the namespace is
+    privileged, why its `audit` and `warn` labels stay at `restricted`, and why
+    the Docker provider is for development only.
 
-   </details>
+    </details>
 
 2. **What does `move --to-directory` leave on disk, and who may read it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   One YAML file per object. Seven of them were Secrets in the recorded run,
-   and the CA Secret's file holds `tls.key`. The lab ran the command under
-   `umask 077`, and the CA file's mode was `-rw-------`. Anyone who can read
-   those files can take the cluster's CA key and its credentials, so only the
-   owner of the directory should be able to. Keep it off shared storage and
-   out of backups you do not control, and delete it once you are done.
+    One YAML file per object. Seven of them were Secrets in the recorded run,
+    and the CA Secret's file holds `tls.key`. The lab ran the command under
+    `umask 077`, and the CA file's mode was `-rw-------`. Anyone who can read
+    those files can take the cluster's CA key and its credentials, so only the
+    owner of the directory should be able to. Keep it off shared storage and
+    out of backups you do not control, and delete it once you are done.
 
-   </details>
+    </details>
 
 3. **Why is the admin kubeconfig more than the autoscaler needs, and what
    did the lab give it instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The kubeconfig from `clusterctl get kubeconfig` authenticates as
-   `kubernetes-admin` in the group `system:masters`, which is full access to
-   the workload cluster, every Secret and every RBAC object included. The
-   autoscaler reads Pods and Nodes there, and the changes it makes go to the
-   management cluster through its own ServiceAccount. The lab gave it a
-   ServiceAccount token in the workload cluster, with a ClusterRole that has
-   no rule for Secrets or RBAC. `auth can-i` showed that it can list nodes
-   and cannot get Secrets or create ClusterRoleBindings.
+    The kubeconfig from `clusterctl get kubeconfig` authenticates as
+    `kubernetes-admin` in the group `system:masters`, which is full access to
+    the workload cluster, every Secret and every RBAC object included. The
+    autoscaler reads Pods and Nodes there, and the changes it makes go to the
+    management cluster through its own ServiceAccount. The lab gave it a
+    ServiceAccount token in the workload cluster, with a ClusterRole that has
+    no rule for Secrets or RBAC. `auth can-i` showed that it can list nodes
+    and cannot get Secrets or create ClusterRoleBindings.
 
-   </details>
+    </details>
 
 4. **Why does the control plane roll before the workers?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Cluster API upgrades the control plane first, so the API server is at the
-   new version before any kubelet is. The Kubernetes version skew policy does
-   not allow a kubelet to be newer than the API server it talks to. In the
-   lab, the control plane took a new Machine first, and the old one was
-   deleted only after the new one was Running. [19.07][c1907] covers the skew
-   rules in full.
+    Cluster API upgrades the control plane first, so the API server is at the
+    new version before any kubelet is. The Kubernetes version skew policy does
+    not allow a kubelet to be newer than the API server it talks to. In the
+    lab, the control plane took a new Machine first, and the old one was
+    deleted only after the new one was Running. [19.07][c1907] covers the skew
+    rules in full.
 
-   </details>
+    </details>
 
 5. **What does `maxSurge: 0` cost on a cluster with one worker?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   With `maxSurge: 0` and `maxUnavailable: 1`, the one worker is deleted
-   before its replacement is created, so the cluster has no worker for the
-   time the swap takes. In the recorded run the old worker went to Deleting at
-   +75 s and the replacement was first listed at +100 s. The time with no Ready
-   worker was not measured. Pods that need a worker wait for the
-   replacement. The default surge of 1 creates the new Machine first and
-   keeps capacity, at the price of one more Machine's memory for a while.
+    With `maxSurge: 0` and `maxUnavailable: 1`, the one worker is deleted
+    before its replacement is created, so the cluster has no worker for the
+    time the swap takes. In the recorded run the old worker went to Deleting at
+    +75 s and the replacement was first listed at +100 s. The time with no Ready
+    worker was not measured. Pods that need a worker wait for the
+    replacement. The default surge of 1 creates the new Machine first and
+    keeps capacity, at the price of one more Machine's memory for a while.
 
-   </details>
+    </details>
 
 6. **Why must the topology's `replicas` be unset when an autoscaler is in
    use?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   With ClusterClass the Cluster's topology is the single point of control
-   for the cluster. A fixed replica count there competes with the count the
-   autoscaler sets on the MachineDeployment. Leave the field out and put the
-   min and max annotations under `metadata.annotations` of the worker entry.
-   The MachineDeployment's replicas then start inside that range, and the
-   autoscaler owns the count from there.
+    With ClusterClass the Cluster's topology is the single point of control
+    for the cluster. A fixed replica count there competes with the count the
+    autoscaler sets on the MachineDeployment. Leave the field out and put the
+    min and max annotations under `metadata.annotations` of the worker entry.
+    The MachineDeployment's replicas then start inside that range, and the
+    autoscaler owns the count from there.
 
-   </details>
+    </details>
 
 7. **What can a MachineHealthCheck not remediate?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Only Machines owned by a MachineSet, a MachineDeployment or a
-   KubeadmControlPlane are remediated, so a bare Machine is left alone. After
-   the cluster is initialized, a control plane Machine is remediated only when
-   at least two control plane Machines exist and etcd quorum stays. A single
-   replica is not remediated then, though before initialization the check can
-   replace it. A paused Cluster, or a Machine with
-   the `cluster.x-k8s.io/skip-remediation` annotation, is not remediated
-   either. A MachineHealthCheck also does not repair the cause. It deletes
-   the Machine and the owning set creates a new one.
+    Only Machines owned by a MachineSet, a MachineDeployment or a
+    KubeadmControlPlane are remediated, so a bare Machine is left alone. After
+    the cluster is initialized, a control plane Machine is remediated only when
+    at least two control plane Machines exist and etcd quorum stays. A single
+    replica is not remediated then, though before initialization the check can
+    replace it. A paused Cluster, or a Machine with
+    the `cluster.x-k8s.io/skip-remediation` annotation, is not remediated
+    either. A MachineHealthCheck also does not repair the cause. It deletes
+    the Machine and the owning set creates a new one.
 
-   </details>
+    </details>
 
 8. **Why was a namespaced Role not enough for the autoscaler?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The provider's README suggests a Role in the Cluster's namespace. In the
-   lab's local prototype, the autoscaler's machinepools informer listed
-   across all namespaces, so a namespaced Role left it forbidden. The
-   upstream example manifest uses a ClusterRole. With the Docker provider the
-   autoscaler also needed `devmachinetemplates` and `selfsubjectaccessreviews`,
-   which the README describes for scale from zero.
+    The provider's README suggests a Role in the Cluster's namespace. In the
+    lab's local prototype, the autoscaler's machinepools informer listed
+    across all namespaces, so a namespaced Role left it forbidden. The
+    upstream example manifest uses a ClusterRole. With the Docker provider the
+    autoscaler also needed `devmachinetemplates` and `selfsubjectaccessreviews`,
+    which the README describes for scale from zero.
 
-   </details>
+    </details>
 
 ## Further reading
 

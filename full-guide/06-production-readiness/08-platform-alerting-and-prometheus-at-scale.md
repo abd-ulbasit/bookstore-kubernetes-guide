@@ -3190,7 +3190,7 @@ Try each one before opening the answer. The answer is the check.
 
 Why did KubeSchedulerDown stay silent while a target only failed scrapes?
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 KubeSchedulerDown is `absent(up{job="kube-scheduler"})`. A target that is
@@ -3207,7 +3207,7 @@ discovery, and the unit test in step 3b shows the same two cases.
 What does the dead man's switch prove, and what can it not prove when the
 check runs inside the cluster?
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 It proves that the Watchdog stopped arriving within its limit, so something
@@ -3223,7 +3223,7 @@ when the cluster or its network is gone.
 Why does sample_limit compare the post-relabel count, and why is up 0 when the
 target answered?
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 Storage receives the samples left after relabeling, so the limit measures
@@ -3237,7 +3237,7 @@ scrape records `up` as 0 even though the target answered.
 
 Why is a user id label a privacy problem, and which two controls stop it?
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 The id is personal data inside the metrics store, readable by anyone who can
@@ -3253,7 +3253,7 @@ application must stop putting the id in labels.
 Why does the scheduler's /metrics return 403 without a token and 200 with one,
 and why is 0.0.0.0 not a production setting?
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 Without a token the request is treated as `system:anonymous`, which the
@@ -3270,7 +3270,7 @@ the port.
 Why does node-exporter sit in a privileged namespace, and what keeps that
 exception small?
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 It needs `hostNetwork` to read the node's conntrack table, and the baseline
@@ -3285,7 +3285,7 @@ expiry date.
 
 Why does only the critical filling-up alert reach the receiver?
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 Alertmanager routes by severity. Critical alerts go to `/page`, which pages

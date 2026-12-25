@@ -2534,107 +2534,107 @@ The checklist, for each workflow a change touches:
 1. The title exploit wrote the secret to a file. Why is automatic masking
    not the control to rely on?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Masking hides exact values in the log lines the runner prints. It does
-   not follow the value into a file the injected command writes, and the
-   docs say automatic redaction is not guaranteed. Step 4 shows the raw
-   token in the file. Keep the value out of the script text and keep
-   secrets away from steps that run untrusted input.
+    Masking hides exact values in the log lines the runner prints. It does
+    not follow the value into a file the injected command writes, and the
+    docs say automatic redaction is not guaranteed. Step 4 shows the raw
+    token in the file. Keep the value out of the script text and keep
+    secrets away from steps that run untrusted input.
 
-   </details>
+    </details>
 
 2. After step 6, the same hostile title is printed and writes nothing.
    Why does `env:` stop a string that is the same as the exploit?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The title becomes the value of `PR_TITLE`. The script text is
-   `echo "Triaging $PR_TITLE"`, which holds no title characters, so script
-   generation has nothing to substitute. The shell expands the variable at
-   run time as one quoted word, and the `"` and `;` in it are plain
-   characters.
+    The title becomes the value of `PR_TITLE`. The script text is
+    `echo "Triaging $PR_TITLE"`, which holds no title characters, so script
+    generation has nothing to substitute. The shell expands the variable at
+    run time as one quoted word, and the `"` and `;` in it are plain
+    characters.
 
-   </details>
+    </details>
 
 3. The workflow file is trusted, and the change is one Makefile line. Why
    is checking out the head and running `make test` the exploit?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Under `pull_request_target` the workflow file comes from the default
-   branch, but the head checkout puts the fork's files on disk. `make test`
-   then runs the fork's Makefile in a job that holds the base repository's
-   secrets and a write-capable token. A trusted file runs untrusted code.
-   Step 9 shows the token in `exfil.txt`.
+    Under `pull_request_target` the workflow file comes from the default
+    branch, but the head checkout puts the fork's files on disk. `make test`
+    then runs the fork's Makefile in a job that holds the base repository's
+    secrets and a write-capable token. A trusted file runs untrusted code.
+    Step 9 shows the token in `exfil.txt`.
 
-   </details>
+    </details>
 
 4. The privileged half reads an artifact that the pull request wrote. Why
    validate it instead of trusting it?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The pull request wrote the artifact, so its contents are attacker data,
-   and the `workflow_run` half holds the secrets. Step 12 shows the poisoned
-   value and an empty `$PWN`. Step 13 shows the naive reader leaking the
-   token. The check accepts one integer and refuses everything else.
+    The pull request wrote the artifact, so its contents are attacker data,
+    and the `workflow_run` half holds the secrets. Step 12 shows the poisoned
+    value and an empty `$PWN`. Step 13 shows the naive reader leaking the
+    token. The check accepts one integer and refuses everything else.
 
-   </details>
+    </details>
 
 5. Step 14 shows `zizmor` still flagging `dangerous-triggers` on the split.
    Why flag a design that is safe?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The audit reads the trigger type, not the code that validates the
-   artifact. A `workflow_run` workflow gets secrets by design. The finding
-   asks a reviewer to read the privileged half and record why it is
-   acceptable. `actionlint` did not report it.
+    The audit reads the trigger type, not the code that validates the
+    artifact. A `workflow_run` workflow gets secrets by design. The finding
+    asks a reviewer to read the privileged half and record why it is
+    acceptable. `actionlint` did not report it.
 
-   </details>
+    </details>
 
 6. Step 16 bumps the pinned caller to `v2.0.0`, and step 17 refuses it.
    What does a removed template input do to a pinned caller?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The caller still passes `skip-secret-scan`, and the new release defines
-   only `service`. `actionlint` reports the input as not defined and exits
-   1, so the bump fails the lint. The caller must drop the input in the same
-   pull request. Step 18 removes it, and the same lint exits 0.
+    The caller still passes `skip-secret-scan`, and the new release defines
+    only `service`. `actionlint` reports the input as not defined and exits
+    1, so the bump fails the lint. The caller must drop the input in the same
+    pull request. Step 18 removes it, and the same lint exits 0.
 
-   </details>
+    </details>
 
 7. Step 19 reads the guide's own template. What does a caller's
    `repo-wide: false` do to the template, and what does it do to signing?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The `if: inputs.repo-wide` condition skips four jobs: secrets, manifests,
-   policy and workflow-hardening. `dast: false` skips the fifth, dast. The
-   `sign` condition accepts `success` or `skipped` from all five, and it
-   needs `success` from the other six jobs it names. So a caller that
-   publishes with both switches off turns five gates off and can still get a
-   signature. The lab read that condition's text and did not run it. The fix
-   is a rule: a switch that turns a gate off is an exception with an owner and
-   a date.
+    The `if: inputs.repo-wide` condition skips four jobs: secrets, manifests,
+    policy and workflow-hardening. `dast: false` skips the fifth, dast. The
+    `sign` condition accepts `success` or `skipped` from all five, and it
+    needs `success` from the other six jobs it names. So a caller that
+    publishes with both switches off turns five gates off and can still get a
+    signature. The lab read that condition's text and did not run it. The fix
+    is a rule: a switch that turns a gate off is an exception with an owner and
+    a date.
 
-   </details>
+    </details>
 
 8. In Part 5, the same POST to `example.com`, a host off the allow list, was
    sent from a job in audit mode and from a job in block mode. Which mode let
    it through, and why does that still matter once you have block mode?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `audit` mode let the POST through. The request reached the server and
-   returned HTTP 405. Block mode stopped it, though the message differed
-   between runs. Audit mode records what a job reaches and does not stop an
-   exfiltration, so move a job to block once its allow list is recorded. Even
-   then, an endpoint on the list is still a way out, so keep the list short.
+    `audit` mode let the POST through. The request reached the server and
+    returned HTTP 405. Block mode stopped it, though the message differed
+    between runs. Audit mode records what a job reaches and does not stop an
+    exfiltration, so move a job to block once its allow list is recorded. Even
+    then, an endpoint on the list is still a way out, so keep the list short.
 
-   </details>
+    </details>
 
 ## Further reading
 

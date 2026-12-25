@@ -2729,132 +2729,132 @@ Checklist:
 
 1. **The chapter insists "CI builds, CD deploys, Git is the trigger." Restate
    that as three actions the CI pipeline does and three it does *not* do.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   **CI does**: (1) build and test the source, (2) scan, sign and push the
-   image *by digest*, (3) commit the new digest into the GitOps source
-   (`kustomize edit set image`). **CI does not**: (1) hold a kubeconfig or any
-   cluster credential, (2) run `kubectl apply` or `helm upgrade`, (3) decide
-   when to deploy; the commit triggers CD. The boundary moves from "every CI
-   job has prod's keys" to "CI can open a PR; the in-cluster controller
-   applies it".
+    **CI does**: (1) build and test the source, (2) scan, sign and push the
+    image *by digest*, (3) commit the new digest into the GitOps source
+    (`kustomize edit set image`). **CI does not**: (1) hold a kubeconfig or any
+    cluster credential, (2) run `kubectl apply` or `helm upgrade`, (3) decide
+    when to deploy; the commit triggers CD. The boundary moves from "every CI
+    job has prod's keys" to "CI can open a PR; the in-cluster controller
+    applies it".
 
-   </details>
+    </details>
 
 2. **A junior engineer asks "where is the private key?" about the keyless
    signature. Give the one-sentence answer, and say what you verify instead.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   There is none: Fulcio issues a certificate that lives about ten minutes for
-   a key that exists only for that run, and signature, certificate and
-   identity go into the Rekor log. You verify the *identity*: the certificate
-   must name this repository's pipeline workflow on `main` and the GitHub OIDC
-   issuer (`cosign verify --certificate-identity … --certificate-oidc-issuer
-   https://token.actions.githubusercontent.com`). A valid signature from any
-   other identity, or from the same workflow on another branch, is not
-   trusted.
+    There is none: Fulcio issues a certificate that lives about ten minutes for
+    a key that exists only for that run, and signature, certificate and
+    identity go into the Rekor log. You verify the *identity*: the certificate
+    must name this repository's pipeline workflow on `main` and the GitHub OIDC
+    issuer (`cosign verify --certificate-identity … --certificate-oidc-issuer
+    https://token.actions.githubusercontent.com`). A valid signature from any
+    other identity, or from the same workflow on another branch, is not
+    trusted.
 
-   </details>
+    </details>
 
 3. **Hands-on extension: run `$scan trufflehog` on the fixture directory, then
    `$scan --expect Github trufflehog` on it. Why does the first pass while the
    second reports a secret, and which result tells you the scanner works?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Verified mode asks GitHub whether each token is live. The fixture's tokens
-   are fake, so none verifies and the first run is clean, exactly as on a real
-   repo whose old tokens are revoked. The control turns verification off, so
-   the detectors report the pattern. Only the control shows the scanner still
-   *sees*; a clean verified run cannot tell "nothing live" from "scanner
-   broken", which is why the pipeline runs both.
+    Verified mode asks GitHub whether each token is live. The fixture's tokens
+    are fake, so none verifies and the first run is clean, exactly as on a real
+    repo whose old tokens are revoked. The control turns verification off, so
+    the detectors report the pattern. Only the control shows the scanner still
+    *sees*; a clean verified run cannot tell "nothing live" from "scanner
+    broken", which is why the pipeline runs both.
 
-   </details>
+    </details>
 
 4. **A scan job has been green for months. Name two ways it could be green
    because the scanner is blind, and the check this chapter uses against
    both.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A renamed or removed rule ID (the scanner reports other findings, or none),
-   and a target that moved or is empty (it reads nothing and reports clean).
-   The check is the control: run the scanner on the vulnerable fixture and
-   require a non-zero exit *and* the planted rule ID in the report. `scan.sh
-   --expect ID` does this, so a quiet, crashed or renamed scanner fails the
-   control instead of passing the real services by saying nothing.
+    A renamed or removed rule ID (the scanner reports other findings, or none),
+    and a target that moved or is empty (it reads nothing and reports clean).
+    The check is the control: run the scanner on the vulnerable fixture and
+    require a non-zero exit *and* the planted rule ID in the report. `scan.sh
+    --expect ID` does this, so a quiet, crashed or renamed scanner fails the
+    control instead of passing the real services by saying nothing.
 
-   </details>
+    </details>
 
 5. **Promotion from staging to prod is "moving the same digest between
    overlays, never a rebuild." Why is rebuilding for prod a bad pattern?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A rebuild produces a *different* image (layer timestamps, dependency
-   resolution if the build is not perfectly reproducible). Staging's tests and
-   every scan ran against image A, and prod would run image B, so you have no
-   evidence that prod's bits passed your gates or carry your signature.
-   **Build once, scan once, sign once, promote the artifact.**
+    A rebuild produces a *different* image (layer timestamps, dependency
+    resolution if the build is not perfectly reproducible). Staging's tests and
+    every scan ran against image A, and prod would run image B, so you have no
+    evidence that prod's bits passed your gates or carry your signature.
+    **Build once, scan once, sign once, promote the artifact.**
 
-   </details>
+    </details>
 
 6. **A pull request adds a token in its first commit and deletes it in its
    second. A scan of the checked-out files is green. Which job fails, what
    does that do to the image, and what must still be done about the token?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The `secrets` job fails, because it checks out the full history
-   (`fetch-depth: 0`) and runs `gitleaks-history` and `trufflehog-history`,
-   which read every commit; the files on disk no longer hold the token, but
-   the first commit does. Since `sign` waits for every other job, a red
-   `secrets` job means nothing is pushed or signed from that run. The scan
-   does not undo the exposure: the token is in every clone of the branch, so
-   revoke it first. Deleting it from the tree does not unpublish it.
+    The `secrets` job fails, because it checks out the full history
+    (`fetch-depth: 0`) and runs `gitleaks-history` and `trufflehog-history`,
+    which read every commit; the files on disk no longer hold the token, but
+    the first commit does. Since `sign` waits for every other job, a red
+    `secrets` job means nothing is pushed or signed from that run. The scan
+    does not undo the exposure: the token is in every clone of the branch, so
+    revoke it first. Deleting it from the tree does not unpublish it.
 
-   </details>
+    </details>
 
 7. **`sign` lists ten jobs under `needs` and begins its `if:` with
    `always()`. Without `always()`, which builds would never be signed, and
    which failure would `always()` alone let through if the explicit result
    checks were left out?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Without `always()`, `sign` is skipped whenever any needed job is skipped.
-   `secrets`, `manifests` and `workflow-hardening` are skipped on every leg but
-   one, and `dast` is skipped for `payments-worker`, so those services would
-   never be signed. With `always()` and no result checks, `sign` would run
-   after a failed `sast` or `dast` job too, which is the original bug: a build
-   that failed a gate would still be pushed and signed. The explicit checks ask
-   for `success` from the jobs that always run and `success` or `skipped` from
-   the four that may be skipped.
+    Without `always()`, `sign` is skipped whenever any needed job is skipped.
+    `secrets`, `manifests` and `workflow-hardening` are skipped on every leg but
+    one, and `dast` is skipped for `payments-worker`, so those services would
+    never be signed. With `always()` and no result checks, `sign` would run
+    after a failed `sast` or `dast` job too, which is the original bug: a build
+    that failed a gate would still be pushed and signed. The explicit checks ask
+    for `success` from the jobs that always run and `success` or `skipped` from
+    the four that may be skipped.
 
-   </details>
+    </details>
 
 8. **The same edit took about 6 s one way and 1.4 s the other. The Pod name
    and the registry tag count tell you which path ran. Say how.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The rebuild path gives a new Pod name each time, and the old Pod goes to
-   `Terminating`. Each build also pushes a new tag, so the registry's tag
-   count grows. On the sync path the Pod name stays the same, `RESTARTS`
-   stays 0, the tag count is 4 before the three edits and 4 after, and the
-   log has `Syncing` and `Restarting` lines and no `Build [greeter]
-   succeeded` after the edit.
+    The rebuild path gives a new Pod name each time, and the old Pod goes to
+    `Terminating`. Each build also pushes a new tag, so the registry's tag
+    count grows. On the sync path the Pod name stays the same, `RESTARTS`
+    stays 0, the tag count is 4 before the three edits and 4 after, and the
+    log has `Syncing` and `Restarting` lines and no `Build [greeter]
+    succeeded` after the edit.
 
-   </details>
+    </details>
 
 9. **A sync rule targets `/app/src`, the edit never shows up, and `skaffold
    dev` keeps running. Why? Where does the failure appear, and what is the
    wrong fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `/app/src` is in the read-only root filesystem, so `tar` cannot replace
-   the file. The error appears only in the dev log, as a `Read-only file
-   system` line followed by `Sync failed after retries`. Skaffold skips the
-   deploy and does not fall back to a rebuild, so no command in the terminal
-   fails. The wrong fix is turning `readOnlyRootFilesystem` off, which gives
-   up the baseline for the whole container. The right fix is to sync to a
-   writable emptyDir path, here `/app/live`.
+    `/app/src` is in the read-only root filesystem, so `tar` cannot replace
+    the file. The error appears only in the dev log, as a `Read-only file
+    system` line followed by `Sync failed after retries`. Skaffold skips the
+    deploy and does not fall back to a rebuild, so no command in the terminal
+    fails. The wrong fix is turning `readOnlyRootFilesystem` off, which gives
+    up the baseline for the whole container. The right fix is to sync to a
+    writable emptyDir path, here `/app/live`.
 
-   </details>
+    </details>
 
 10. **`kubectl` points at a decoy context, and `skaffold run` still deploys
     to kind. What made that happen, what still read the decoy, and why is a

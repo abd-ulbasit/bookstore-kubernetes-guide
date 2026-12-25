@@ -622,46 +622,46 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why does the scheduler sum `requests` to admit a Pod onto a node, but never `limits`? What property of CPU vs. memory makes this design correct?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `requests` are guarantees the scheduler must respect (the workload was promised that much); `limits` are ceilings the kernel enforces and may legitimately be oversubscribed because most workloads burst rarely. CPU is compressible (throttled, not killed) so oversubscription is graceful; memory's hard limit triggers OOM on breach. Summing limits would massively under-pack nodes for no benefit (see §How it works under the hood, "requests drive scheduling; limits drive cgroups").
+    `requests` are guarantees the scheduler must respect (the workload was promised that much); `limits` are ceilings the kernel enforces and may legitimately be oversubscribed because most workloads burst rarely. CPU is compressible (throttled, not killed) so oversubscription is graceful; memory's hard limit triggers OOM on breach. Summing limits would massively under-pack nodes for no benefit (see §How it works under the hood, "requests drive scheduling; limits drive cgroups").
 
-   </details>
+    </details>
 
 2. **A service with healthy average CPU at 40% develops p99 latency spikes. Memory is fine. What is the prime suspect, and where do you look?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   CPU CFS throttling: the CPU `limit` is hit in short bursts, so the kernel deschedules the container until the next period. The average looks low while p99 suffers. Compare `container_cpu_cfs_throttled_periods_total` with `container_cpu_cfs_periods_total` in Prometheus. The usual fix is to widen or remove the CPU limit and keep the CPU `request` accurate for scheduling (see §Production notes, "be deliberate with CPU limits").
+    CPU CFS throttling: the CPU `limit` is hit in short bursts, so the kernel deschedules the container until the next period. The average looks low while p99 suffers. Compare `container_cpu_cfs_throttled_periods_total` with `container_cpu_cfs_periods_total` in Prometheus. The usual fix is to widen or remove the CPU limit and keep the CPU `request` accurate for scheduling (see §Production notes, "be deliberate with CPU limits").
 
-   </details>
+    </details>
 
 3. **A teammate sets `requests` equal to `limits` for memory only, and leaves CPU unset, on a critical Pod. What QoS class does that produce? What do they gain by setting CPU as well?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   **Burstable.** Guaranteed needs a CPU and a memory limit on every container, with each request equal to its limit. Memory alone is not enough. Setting CPU as well, with requests equal to limits for both, makes the Pod Guaranteed, so it is evicted last under node pressure. The trade-off is packing density: the scheduler reserves the full amount, so fewer Pods fit per node and the headroom goes unused (see §QoS-class decision tree and §How it works under the hood).
+    **Burstable.** Guaranteed needs a CPU and a memory limit on every container, with each request equal to its limit. Memory alone is not enough. Setting CPU as well, with requests equal to limits for both, makes the Pod Guaranteed, so it is evicted last under node pressure. The trade-off is packing density: the scheduler reserves the full amount, so fewer Pods fit per node and the headroom goes unused (see §QoS-class decision tree and §How it works under the hood).
 
-   </details>
+    </details>
 
 4. **A namespace has a `ResourceQuota` with `requests.cpu: "2"` but no `LimitRange`. A teammate's Pod with no CPU request is rejected. Why, and how does adding a `LimitRange` fix it without weakening the cap?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   When a `requests.cpu` quota exists, the API server requires every container to *have* a CPU request, because otherwise the quota cannot count it. A Pod without one is rejected at admission. A `LimitRange` with `defaultRequest.cpu` injects a default at admission, so the Pod gets a request without every author setting one. The quota still caps the namespace total (see §1. Create the namespace, quota and limit range).
+    When a `requests.cpu` quota exists, the API server requires every container to *have* a CPU request, because otherwise the quota cannot count it. A Pod without one is rejected at admission. A `LimitRange` with `defaultRequest.cpu` injects a default at admission, so the Pod gets a request without every author setting one. The quota still caps the namespace total (see §1. Create the namespace, quota and limit range).
 
-   </details>
+    </details>
 
 5. **Hands-on extension: in `bookstore`, with the quota and `LimitRange` from step 1, a Pod asks for a 1536Mi memory limit. Which control refuses it, what is the message, and does room in the quota matter?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The `LimitRange` refuses it: `maximum memory usage per Container is 1Gi, but limit is 1536Mi`. The refusal does not depend on quota room, because the check is per container and it refuses even when the namespace has room to spare. A request of 800m CPU against the 1500m that `cpu-fill` holds in a 2-core namespace is refused by the quota instead, with the message `exceeded quota`, as step 3 shows.
+    The `LimitRange` refuses it: `maximum memory usage per Container is 1Gi, but limit is 1536Mi`. The refusal does not depend on quota room, because the check is per container and it refuses even when the namespace has room to spare. A request of 800m CPU against the 1500m that `cpu-fill` holds in a 2-core namespace is refused by the quota instead, with the message `exceeded quota`, as step 3 shows.
 
-   </details>
+    </details>
 
 6. **A teammate removes the memory limit from a Deployment because it was OOM-killing in staging. What changes on the node if the process leaks, and why was the limit the control that mattered?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The leak now takes memory that the neighbours need. The kernel and the kubelet decide which processes die, and the leaking container may not be the one killed. The memory limit confined the damage to its own container. The right move is to keep the limit, measure the working set, and raise the limit deliberately, or fix the leak. Removing the limit makes the leak a node-wide problem.
+    The leak now takes memory that the neighbours need. The kernel and the kubelet decide which processes die, and the leaking container may not be the one killed. The memory limit confined the damage to its own container. The right move is to keep the limit, measure the working set, and raise the limit deliberately, or fix the leak. Removing the limit makes the leak a node-wide problem.
 
-   </details>
+    </details>
 
 ## Further reading
 

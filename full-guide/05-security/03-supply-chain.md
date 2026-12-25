@@ -770,47 +770,47 @@ Checklist:
    after the tag moved. A deploy script verifies the tag, then runs
    `kubectl set image` with the tag. What runs, and what should it run
    instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The tag may move between the check and the deploy, so the script verified
-   one thing and ran another. It should resolve the tag to a digest once,
-   verify that digest, and deploy the same digest. The lab's failed tag
-   verification is the same check made at the wrong moment.
+    The tag may move between the check and the deploy, so the script verified
+    one thing and ran another. It should resolve the tag to a digest once,
+    verify that digest, and deploy the same digest. The lab's failed tag
+    verification is the same check made at the wrong moment.
 
-   </details>
+    </details>
 
 2. **Two scanners report different findings for one SBOM. Which result do you
    act on?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Neither result is the truth. Each scanner reads a database and matches
-   packages by its own rules, so each finding is a claim with a source. Triage
-   the union, record each decision, and do not pick the quieter scanner because
-   it is quieter.
+    Neither result is the truth. Each scanner reads a database and matches
+    packages by its own rules, so each finding is a claim with a source. Triage
+    the union, record each decision, and do not pick the quieter scanner because
+    it is quieter.
 
-   </details>
+    </details>
 
 3. **A VEX statement says a finding is `not_affected`. What must be true
    before anyone trusts it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Someone who can check has reviewed the claim against the code or the
-   package, and recorded the justification. The statement must also name the
-   vulnerability ID the scanner reports. A statement that is not reviewed is
-   a hidden finding, and that is the risk this control creates.
+    Someone who can check has reviewed the claim against the code or the
+    package, and recorded the justification. The statement must also name the
+    vulnerability ID the scanner reports. A statement that is not reviewed is
+    a hidden finding, and that is the risk this control creates.
 
-   </details>
+    </details>
 
 4. **A keyless signature verifies. Does that mean the image is safe to run?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. A signature proves **provenance**: this digest was signed by that
-   identity. It does not prove the image is free of vulnerabilities or
-   malicious code, and a compromised pipeline can sign a malicious image.
-   Provenance ≠ safety. You still need the scan, the SBOM, a minimal base
-   image and the restricted namespace.
+    No. A signature proves **provenance**: this digest was signed by that
+    identity. It does not prove the image is free of vulnerabilities or
+    malicious code, and a compromised pipeline can sign a malicious image.
+    Provenance ≠ safety. You still need the scan, the SBOM, a minimal base
+    image and the restricted namespace.
 
-   </details>
+    </details>
 
 ## Further reading
 

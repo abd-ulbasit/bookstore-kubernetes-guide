@@ -1474,77 +1474,77 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why does AWS VPC CNI assign one VPC IP per Pod, and what's the operational consequence?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Each Pod gets a real, routable VPC IP allocated from the ENI/secondary-IP pool attached to its node. The benefit is native VPC routing: no overlay, no encapsulation, security groups can match Pods directly. The consequence is **IP exhaustion**: m5.large nodes only support a fixed number of secondary IPs per ENI, so a node has a hard Pod-IP cap regardless of CPU/memory. The fix is **prefix delegation**: each ENI slot holds an IPv4 /28 block of 16 addresses instead of one.
+    Each Pod gets a real, routable VPC IP allocated from the ENI/secondary-IP pool attached to its node. The benefit is native VPC routing: no overlay, no encapsulation, security groups can match Pods directly. The consequence is **IP exhaustion**: m5.large nodes only support a fixed number of secondary IPs per ENI, so a node has a hard Pod-IP cap regardless of CPU/memory. The fix is **prefix delegation**: each ENI slot holds an IPv4 /28 block of 16 addresses instead of one.
 
-   </details>
+    </details>
 
 2. **Your `Service type=LoadBalancer` provisioned an ELB Classic, but you wanted an NLB with Pod-IP targets (not node-IP). What changes?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   You need (a) the AWS Load Balancer Controller to reconcile the Service. On current versions its mutating webhook sets the load balancer class for new Services, and the controller docs warn against adding the type annotation to an existing one. (b) The annotations `service.beta.kubernetes.io/aws-load-balancer-type: external` and `aws-load-balancer-nlb-target-type: ip`. (c) A deliberate `aws-load-balancer-scheme`. The controller defaults to `internal`, so set `internet-facing` only when the NLB should be public. The `ip` target type registers Pod IPs directly, which skips the node-port hop.
+    You need (a) the AWS Load Balancer Controller to reconcile the Service. On current versions its mutating webhook sets the load balancer class for new Services, and the controller docs warn against adding the type annotation to an existing one. (b) The annotations `service.beta.kubernetes.io/aws-load-balancer-type: external` and `aws-load-balancer-nlb-target-type: ip`. (c) A deliberate `aws-load-balancer-scheme`. The controller defaults to `internal`, so set `internet-facing` only when the NLB should be public. The `ip` target type registers Pod IPs directly, which skips the node-port hop.
 
-   </details>
+    </details>
 
 3. **You apply `NetworkPolicy` to deny ingress to `catalog`, but traffic from `storefront` still works on GKE. What is happening?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Enforcement is a separate setting. On GKE Standard the NetworkPolicy add-on and enforcement on the nodes must both be on, and enabling only the add-on enforces nothing. The fix is to enable Dataplane V2, which enforces with no separate switch, or to turn on both settings. The lesson: `kubectl apply` accepting the object says nothing about enforcement, so prove it with a connection that must be refused. On AKS the same check applies, because the engine is set with `--network-policy`.
+    Enforcement is a separate setting. On GKE Standard the NetworkPolicy add-on and enforcement on the nodes must both be on, and enabling only the add-on enforces nothing. The fix is to enable Dataplane V2, which enforces with no separate switch, or to turn on both settings. The lesson: `kubectl apply` accepting the object says nothing about enforcement, so prove it with a connection that must be refused. On AKS the same check applies, because the engine is set with `--network-policy`.
 
-   </details>
+    </details>
 
 4. **Hands-on: install ExternalDNS in dry-run mode against your hosted zone, deploy a `Service type=LoadBalancer` with an `external-dns.alpha.kubernetes.io/hostname` annotation, and watch the controller logs. Now delete the Service. What DNS record state do you see?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   ExternalDNS reconciles a Route53 A/ALIAS record pointing at the LB's DNS name when the Service is created. When the Service is deleted, `--policy=sync` removes the record. The chart requires `policy` and gives it no default, so the choice is explicit. With `--policy=upsert-only`, the record stays and needs a manual cleanup. The pattern matters because orphaned DNS records pointing at recycled LBs is a classic phishing/hijack vector: make sure your DNS lifecycle matches your Service lifecycle.
+    ExternalDNS reconciles a Route53 A/ALIAS record pointing at the LB's DNS name when the Service is created. When the Service is deleted, `--policy=sync` removes the record. The chart requires `policy` and gives it no default, so the choice is explicit. With `--policy=upsert-only`, the record stays and needs a manual cleanup. The pattern matters because orphaned DNS records pointing at recycled LBs is a classic phishing/hijack vector: make sure your DNS lifecycle matches your Service lifecycle.
 
-   </details>
+    </details>
 
 5. **When would you choose Gateway API over the AWS Load Balancer Controller's `Ingress` annotations?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Gateway API gives you a portable, cloud-neutral abstraction for north-south traffic (works on EKS, GKE, AKS, on-prem with NGINX/Envoy/Istio) and separates concerns: cluster operator owns `GatewayClass`/`Gateway`, app team owns `HTTPRoute`. The ALB annotation soup is AWS-specific and bleeds infrastructure concerns into app YAML. Choose Gateway API when portability or role separation matters; stick with annotations when you need an ALB-specific feature (e.g. WAF integration, Cognito auth) that Gateway API does not yet abstract. See [Part 02 ch.05](../02-networking/05-gateway-api.md).
+    Gateway API gives you a portable, cloud-neutral abstraction for north-south traffic (works on EKS, GKE, AKS, on-prem with NGINX/Envoy/Istio) and separates concerns: cluster operator owns `GatewayClass`/`Gateway`, app team owns `HTTPRoute`. The ALB annotation soup is AWS-specific and bleeds infrastructure concerns into app YAML. Choose Gateway API when portability or role separation matters; stick with annotations when you need an ALB-specific feature (e.g. WAF integration, Cognito auth) that Gateway API does not yet abstract. See [Part 02 ch.05](../02-networking/05-gateway-api.md).
 
-   </details>
+    </details>
 
 6. **Your EKS cluster has the public endpoint on, with the public access CIDRs set to your office range. CI runners outside that range time out on `kubectl`. A colleague proposes turning on private endpoint access and leaving the rest alone. Will that fix CI, and what is the safer fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. The private endpoint answers only from inside the VPC or a connected network, so runners on the internet still cannot reach it. The public access CIDRs change only the public endpoint, so the choice is to add the runners' egress range, which widens exposure, or to run CI inside the VPC or a connected network and turn public access off. The safer fix is the second: then nothing outside the VPC can reach the API.
+    No. The private endpoint answers only from inside the VPC or a connected network, so runners on the internet still cannot reach it. The public access CIDRs change only the public endpoint, so the choice is to add the runners' egress range, which widens exposure, or to run CI inside the VPC or a connected network and turn public access off. The safer fix is the second: then nothing outside the VPC can reach the API.
 
-   </details>
+    </details>
 
 7. **A `Local` Service on kind with cloud-provider-kind: one node answers
    `200` on the health-check node port and the other answers `503`. Which node
    gets the traffic, and what address does the Pod see as the client?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Only the node that answers `200` gets connections. In step 4a, the
-   recording sent all 20 requests to the worker and none to the control plane,
-   which Envoy had marked `failed_active_hc`. The Pod saw the load balancer's
-   address, not the client's, because this emulator is a proxy. The load
-   balancer decides by the health check, not by where the client is. Source IP
-   is in [Part 02 ch.02](../02-networking/02-services.md), and the probe by
-   hand is in [Part 02 ch.07](../02-networking/07-service-data-path.md).
+    Only the node that answers `200` gets connections. In step 4a, the
+    recording sent all 20 requests to the worker and none to the control plane,
+    which Envoy had marked `failed_active_hc`. The Pod saw the load balancer's
+    address, not the client's, because this emulator is a proxy. The load
+    balancer decides by the health check, not by where the client is. Source IP
+    is in [Part 02 ch.02](../02-networking/02-services.md), and the probe by
+    hand is in [Part 02 ch.07](../02-networking/07-service-data-path.md).
 
-   </details>
+    </details>
 
 8. **Your NLB has cross-zone off, with 2 targets in one zone and 8 in
    another, and DNS sends each zone's load balancer node half of the clients.
    What share of the traffic does each target get, and what does turning
    cross-zone on cost?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   With cross-zone off, each node sends only to targets in its own zone. Each
-   of the 2 targets gets 25 percent and each of the 8 gets 6.25 percent. With
-   it on, each of the 10 targets gets 10 percent. The cost is that EC2 data
-   transfer charges apply ([AWS target groups][aws-tg-cz]). The shares are
-   AWS's own example ([how Elastic Load Balancing works][aws-elb-how]), with
-   round-robin DNS. This chapter did not run it, because kind nodes are not
-   zones.
+    With cross-zone off, each node sends only to targets in its own zone. Each
+    of the 2 targets gets 25 percent and each of the 8 gets 6.25 percent. With
+    it on, each of the 10 targets gets 10 percent. The cost is that EC2 data
+    transfer charges apply ([AWS target groups][aws-tg-cz]). The shares are
+    AWS's own example ([how Elastic Load Balancing works][aws-elb-how]), with
+    round-robin DNS. This chapter did not run it, because kind nodes are not
+    zones.
 
-   </details>
+    </details>
 
 ## Further reading
 

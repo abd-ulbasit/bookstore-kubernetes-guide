@@ -2181,43 +2181,43 @@ Checklist:
 
 1. **Your teammate says: "We have RBAC, so why do we also need Pod Security
    Admission?" Name the layer each one defends in one sentence.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   RBAC controls which API calls a principal can make. PSA controls which
-   kernel-level privileges a Pod may be admitted with. A Pod that RBAC allows
-   can still mount the node's root and read the cluster CA key, as
-   `escape-hostpath` did, so the two defend different layers.
+    RBAC controls which API calls a principal can make. PSA controls which
+    kernel-level privileges a Pod may be admitted with. A Pod that RBAC allows
+    can still mount the node's root and read the cluster CA key, as
+    `escape-hostpath` did, so the two defend different layers.
 
-   </details>
+    </details>
 
 2. **In the lab, the root Pod with every capability dropped read the CA key, and
    the UID 65532 Pod did not. Both held an empty capability set. Why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The key is owned by root with mode `600`. The root Pod is UID 0, which is the
-   owner, so the owner bits allow the read, and no capability is needed. The
-   UID 65532 Pod is neither the owner nor in the owning group, and it has no
-   capability that would override the permission check. Only the UID changed,
-   which is why `runAsNonRoot` and a non-zero `runAsUser` belong in the
-   baseline.
+    The key is owned by root with mode `600`. The root Pod is UID 0, which is the
+    owner, so the owner bits allow the read, and no capability is needed. The
+    UID 65532 Pod is neither the owner nor in the owning group, and it has no
+    capability that would override the permission check. Only the UID changed,
+    which is why `runAsNonRoot` and a non-zero `runAsUser` belong in the
+    baseline.
 
-   </details>
+    </details>
 
 3. **The team wants a node-exporter DaemonSet in a namespace that enforces
    `restricted`. What do you tell them, and what is the right fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   node-exporter's example needs host networking, host PID and a read-only
-   mount of the node's root, and `restricted` and `baseline` both refuse all
-   three. Do not weaken the application namespace. Put node-exporter in its
-   own namespace labelled `privileged`, which is the lowest standard it works
-   under, and record the exception with its reason, owning chapter and an
-   expiry within twelve months. See "Exceptions, not exemptions" above.
-   [06.01](../06-production-readiness/01-observability-metrics.md) does this
-   for kube-prometheus-stack, with the chart's
-   `prometheus-node-exporter.namespaceOverride`.
+    node-exporter's example needs host networking, host PID and a read-only
+    mount of the node's root, and `restricted` and `baseline` both refuse all
+    three. Do not weaken the application namespace. Put node-exporter in its
+    own namespace labelled `privileged`, which is the lowest standard it works
+    under, and record the exception with its reason, owning chapter and an
+    expiry within twelve months. See "Exceptions, not exemptions" above.
+    [06.01](../06-production-readiness/01-observability-metrics.md) does this
+    for kube-prometheus-stack, with the chart's
+    `prometheus-node-exporter.namespaceOverride`.
 
-   </details>
+    </details>
 
 4. **The baseline namespace admitted a default Pod with a warning, but refused
    the `hostPID` Pod. Which field refused it, and why was the default Pod
@@ -2234,44 +2234,44 @@ Checklist:
 
 5. **A namespace passed a clean dry run of `enforce=restricted`. A CronJob in
    it is refused when it next fires. How can that happen?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The dry run judges the Pods that exist, and a CronJob has none between
-   runs. The migration page names CronJobs among the workloads such a dry run
-   can miss. When the CronJob fires, the Job asks for a Pod, and enforce
-   judges that Pod at admission. Warn and audit judge the CronJob's Pod
-   template when it is written, so they show the problem before the first
-   run. Step 12d shows the warning on the CronJob. The lab did not fire
-   the CronJob.
+    The dry run judges the Pods that exist, and a CronJob has none between
+    runs. The migration page names CronJobs among the workloads such a dry run
+    can miss. When the CronJob fires, the Job asks for a Pod, and enforce
+    judges that Pod at admission. Warn and audit judge the CronJob's Pod
+    template when it is written, so they show the problem before the first
+    run. Step 12d shows the warning on the CronJob. The lab did not fire
+    the CronJob.
 
-   </details>
+    </details>
 
 6. **A namespace carries `enforce: restricted`, yet a root Pod is admitted in
    it. Name two places to look.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Look at the exemptions in the API server's AdmissionConfiguration: a
-   namespace on the `namespaces` list is exempt whatever its labels say, and a
-   Pod is also exempt when the user's name is on `usernames` or its
-   `runtimeClassName` is on `runtimeClasses`. Step 12k reads the
-   `--admission-control-config-file` flag back from the API server, and step
-   12o reads `pod_security_exemptions_total`, which rises when an exemption is
-   used.
+    Look at the exemptions in the API server's AdmissionConfiguration: a
+    namespace on the `namespaces` list is exempt whatever its labels say, and a
+    Pod is also exempt when the user's name is on `usernames` or its
+    `runtimeClassName` is on `runtimeClasses`. Step 12k reads the
+    `--admission-control-config-file` flag back from the API server, and step
+    12o reads `pod_security_exemptions_total`, which rises when an exemption is
+    used.
 
-   </details>
+    </details>
 
 7. **You exempt a platform engineer's username. They create a Deployment whose
    Pod template runs as root. What happens, and why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Deployment is created, and its Pods are refused. The ReplicaSet
-   controller creates the Pods under its own identity, which is not exempt, so
-   the ReplicaSet reports the refusal and the Deployment stays at `0/1`
-   (step 12m). The username exemption covers only the Pods that user creates
-   directly. Do not exempt the controller's service account to fix it. Make
-   the Pod template meet `restricted`.
+    The Deployment is created, and its Pods are refused. The ReplicaSet
+    controller creates the Pods under its own identity, which is not exempt, so
+    the ReplicaSet reports the refusal and the Deployment stays at `0/1`
+    (step 12m). The username exemption covers only the Pods that user creates
+    directly. Do not exempt the controller's service account to fix it. Make
+    the Pod template meet `restricted`.
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -660,54 +660,54 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why does a StatefulSet require a headless Service (`clusterIP: None`) instead of a normal Service? What capability is lost without it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A headless Service publishes per-Pod DNS A records (`postgres-0.postgres.bookstore.svc...`) instead of a single load-balanced VIP: exactly the stable per-Pod addressing peers need to reach a specific ordinal (e.g., a Postgres primary). Without it (or with a mismatched `serviceName`), Pods get random ephemeral IPs and no stable DNS, defeating the whole identity guarantee (see §How it works under the hood, "Stable DNS needs the headless Service").
+    A headless Service publishes per-Pod DNS A records (`postgres-0.postgres.bookstore.svc...`) instead of a single load-balanced VIP: exactly the stable per-Pod addressing peers need to reach a specific ordinal (e.g., a Postgres primary). Without it (or with a mismatched `serviceName`), Pods get random ephemeral IPs and no stable DNS, defeating the whole identity guarantee (see §How it works under the hood, "Stable DNS needs the headless Service").
 
-   </details>
+    </details>
 
 2. **A teammate proposes running a clustered Redis as a Deployment with replicas=3 and an `emptyDir` per Pod "to keep it simple". Walk through three things that go wrong.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) Random Pod names: Redis nodes can't be addressed individually for replication topology. (2) `emptyDir` dies with the Pod: restart loses all state, including cluster membership. (3) Pods are not ordered: replicas may start before the master is up; reschedules churn cluster membership. The right answer is a StatefulSet (stable identity + per-Pod PVC + ordered bring-up) or a Redis operator (see §StatefulSet vs. Deployment).
+    (1) Random Pod names: Redis nodes can't be addressed individually for replication topology. (2) `emptyDir` dies with the Pod: restart loses all state, including cluster membership. (3) Pods are not ordered: replicas may start before the master is up; reschedules churn cluster membership. The right answer is a StatefulSet (stable identity + per-Pod PVC + ordered bring-up) or a Redis operator (see §StatefulSet vs. Deployment).
 
-   </details>
+    </details>
 
 3. **You scale the Postgres StatefulSet from `replicas: 3` to `replicas: 1`. What happens to the PVCs of the removed Pods, and what's the design intent?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   By default the PVCs `data-postgres-1` and `data-postgres-2` are retained: the Pods are removed, but their data sits in storage. Intent is data safety: scale-down is recoverable by scaling back up (the same PVCs re-attach to the same ordinals). Cost-wise, you may want `persistentVolumeClaimRetentionPolicy: WhenScaled: Delete` for ephemeral state, but the default favors not losing data (see §How it works under the hood, "volumeClaimTemplates is a PVC factory" and §Production notes).
+    By default the PVCs `data-postgres-1` and `data-postgres-2` are retained: the Pods are removed, but their data sits in storage. Intent is data safety: scale-down is recoverable by scaling back up (the same PVCs re-attach to the same ordinals). Cost-wise, you may want `persistentVolumeClaimRetentionPolicy: WhenScaled: Delete` for ephemeral state, but the default favors not losing data (see §How it works under the hood, "volumeClaimTemplates is a PVC factory" and §Production notes).
 
-   </details>
+    </details>
 
 4. **You want to do a canary upgrade of a 3-replica StatefulSet: test the new version on `postgres-2` first, then `1`, then `0`. Which field do you adjust and how?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Use `spec.updateStrategy.rollingUpdate.partition`. With `partition: 2`, the controller updates only ordinals ≥ 2 (just `postgres-2`); ordinals 0 and 1 stay on the old image. Validate, then set `partition: 1` (updates `postgres-1`), then `partition: 0` (updates everything). This is the built-in canary for stateful upgrades, far safer than all-at-once (see §How it works under the hood, "updateStrategy + partition").
+    Use `spec.updateStrategy.rollingUpdate.partition`. With `partition: 2`, the controller updates only ordinals ≥ 2 (just `postgres-2`); ordinals 0 and 1 stay on the old image. Validate, then set `partition: 1` (updates `postgres-1`), then `partition: 0` (updates everything). This is the built-in canary for stateful upgrades, far safer than all-at-once (see §How it works under the hood, "updateStrategy + partition").
 
-   </details>
+    </details>
 
 5. **Hands-on extension: bring up the Postgres StatefulSet, `INSERT` a row, `kubectl delete pod -n bookstore postgres-0`, wait for it to come back, then `SELECT`. Now `kubectl delete statefulset postgres -n bookstore --cascade=orphan` and re-create the StatefulSet. What do you observe in each case, and why?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   After Pod deletion: the row is still there; `postgres-0` was recreated and re-attached to PVC `data-postgres-0`. After StatefulSet deletion with `--cascade=orphan`: the Pod and PVC remain orphaned; recreating the StatefulSet adopts the existing PVC (same ordinal name) and the row is *still* there. This is the data-safety design: volumes outlive the controller, so accidental teardown is recoverable (see §Production notes, "PVCs outlive the StatefulSet").
+    After Pod deletion: the row is still there; `postgres-0` was recreated and re-attached to PVC `data-postgres-0`. After StatefulSet deletion with `--cascade=orphan`: the Pod and PVC remain orphaned; recreating the StatefulSet adopts the existing PVC (same ordinal name) and the row is *still* there. This is the data-safety design: volumes outlive the controller, so accidental teardown is recoverable (see §Production notes, "PVCs outlive the StatefulSet").
 
-   </details>
+    </details>
 
 6. **A teammate sets `readOnlyRootFilesystem: false` on the postgres container
    "so it can write its logs". What does that open up, and what would you
    check first?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It makes the image's own files writable. A compromised process can then
-   change the binaries and config that every restart reuses, and nothing in
-   the spec stops it. The official image writes its log to stderr, which
-   `kubectl logs` reads, so logs need no writable root. Before changing the
-   field, find the path the process really writes to, with `kubectl exec` and
-   `ls -l`. If a path needs writes, give it its own emptyDir, as the table in
-   this chapter does (see the section on the hard case).
+    It makes the image's own files writable. A compromised process can then
+    change the binaries and config that every restart reuses, and nothing in
+    the spec stops it. The official image writes its log to stderr, which
+    `kubectl logs` reads, so logs need no writable root. Before changing the
+    field, find the path the process really writes to, with `kubectl exec` and
+    `ls -l`. If a path needs writes, give it its own emptyDir, as the table in
+    this chapter does (see the section on the hard case).
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -1845,7 +1845,7 @@ slot serves ([step 16](#step-16-a-miss-and-a-person-at-the-route)).
 **1. A candidate scores 0.52 and the release it replaces scored 0.55 last
 month. Do you block it?**
 
-<details><summary>Answer</summary>
+<details markdown="1"><summary>Answer</summary>
 
 Not from those two numbers. A score moves with the questions picked. Run both on
 the same set and compare them question by question against the margins.
@@ -1854,7 +1854,7 @@ the same set and compare them question by question against the margins.
 
 **2. Why does the evaluation Pod have no ServiceAccount token and no network?**
 
-<details><summary>Answer</summary>
+<details markdown="1"><summary>Answer</summary>
 
 It parses a file nobody has vouched for, with a C++ parser that has had
 memory-safety faults. If the file takes over the process, it finds no
@@ -1865,7 +1865,7 @@ which needs neither.
 
 **3. What do you give someone when you grant `create` on `modelreleases`?**
 
-<details><summary>Answer</summary>
+<details markdown="1"><summary>Answer</summary>
 
 The right to move all traffic of a route, to choose the engine image that
 serves it and computes its own evaluation, and to set the margins and traffic
@@ -1877,7 +1877,7 @@ by admission and keep the bounds tight.
 **4. A person sets the candidate's weight to 0 during a release. Why does the
 controller not put it back?**
 
-<details><summary>Answer</summary>
+<details markdown="1"><summary>Answer</summary>
 
 It applies without force, so the API server reports a conflict with the person's
 field manager. The controller reads that as "somebody else decides now" and
@@ -1887,7 +1887,7 @@ stops at `NeedsPerson`.
 
 **5. The gate passed a damaged copy. What would you change first?**
 
-<details><summary>Answer</summary>
+<details markdown="1"><summary>Answer</summary>
 
 Add questions of the kind your users ask, then look at how far the candidate is
 from the margins. Tighter margins alone also block honest quantised copies, and

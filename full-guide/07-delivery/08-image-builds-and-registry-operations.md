@@ -2376,98 +2376,98 @@ Checklist for a new builder:
    because it works. Why is that worse than rootless BuildKit in a
    `privileged` namespace, and what exactly makes the BuildKit Pod need
    `privileged`?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A mounted socket lets the Pod start, stop and inspect every container on the
-   node, including one that mounts the host filesystem, so it is control of the
-   node. The BuildKit Pod needs the `privileged` level only because its spec
-   sets seccomp and AppArmor to `Unconfined`, and `baseline` refuses both
-   values. It is not a privileged container. It runs as UID 1000 with two
-   capabilities, and its volumes are an `emptyDir` and a `configMap`, with no
-   host path and no socket.
+    A mounted socket lets the Pod start, stop and inspect every container on the
+    node, including one that mounts the host filesystem, so it is control of the
+    node. The BuildKit Pod needs the `privileged` level only because its spec
+    sets seccomp and AppArmor to `Unconfined`, and `baseline` refuses both
+    values. It is not a privileged container. It runs as UID 1000 with two
+    capabilities, and its volumes are an `emptyDir` and a `configMap`, with no
+    host path and no socket.
 
-   The cost is the namespace. The `privileged` label lets any Pod there mount
-   `hostPath`, so RBAC and an admission policy must guard who creates Pods
-   there.
+    The cost is the namespace. The `privileged` label lets any Pod there mount
+    `hostPath`, so RBAC and an admission policy must guard who creates Pods
+    there.
 
-   </details>
+    </details>
 
 2. **You delete a tag, then a manifest, and the volume barely shrinks. Then
    garbage collection frees about 46 MiB. Why did the deletes free almost
    nothing?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A delete removes a name or a manifest reference and leaves the blobs on
-   disk, because layers can be shared. Garbage collection marks every blob a
-   remaining manifest reaches and sweeps the rest. The lab's two deletes freed
-   68 KiB together. The collection, with `--delete-untagged` and the registry
-   stopped, took the volume from 525,348 KiB to 478,012 KiB, which is 47,336
-   KiB.
+    A delete removes a name or a manifest reference and leaves the blobs on
+    disk, because layers can be shared. Garbage collection marks every blob a
+    remaining manifest reaches and sweeps the rest. The lab's two deletes freed
+    68 KiB together. The collection, with `--delete-untagged` and the registry
+    stopped, took the volume from 525,348 KiB to 478,012 KiB, which is 47,336
+    KiB.
 
-   </details>
+    </details>
 
 3. **The `baseline` namespace admits a buildah Job that runs as `runAsUser: 0`.
    Does that show buildah works as root at the baseline level?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. Admission checks the spec against the level and does not run the build.
-   In the lab, buildah as root was admitted at `baseline` and then failed with
-   `Error during unshare(CLONE_NEWUSER): Operation not permitted`. A build runs
-   only if the kernel allows the calls it makes.
+    No. Admission checks the spec against the level and does not run the build.
+    In the lab, buildah as root was admitted at `baseline` and then failed with
+    `Error during unshare(CLONE_NEWUSER): Operation not permitted`. A build runs
+    only if the kernel allows the calls it makes.
 
-   </details>
+    </details>
 
 4. **A deploy script resolves `stable` once, then deploys the tag by name. Last
    week the tag moved. Which step made the deploy unsafe?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Deploying by name. The lab moved `stable` from one digest to another with
-   `crane tag`, and the registry accepted it. The old digest still resolved.
-   Resolve the tag to a digest once, check that digest, and deploy the digest.
+    Deploying by name. The lab moved `stable` from one digest to another with
+    `crane tag`, and the registry accepted it. The old digest still resolved.
+    Resolve the tag to a digest once, check that digest, and deploy the digest.
 
-   </details>
+    </details>
 
 5. **The arm64 build under QEMU took 236 seconds and amd64 took 29. Someone
    wants to keep arm64 builds under QEMU in CI to avoid buying arm64 nodes.
    What does the lab say?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The arm64 `go build` step took 219.8 seconds under QEMU, against 17.2
-   seconds natively, which is 12.8 times as long, and every build pays that.
-   The lab is one runner, and the four earlier runs ranged from 248 to 337
-   seconds, so read the ratio and not the seconds. Compare it with a native arm64 builder,
-   or with a cross-compiling build as ko does: both platforms took 19 seconds
-   with no emulation, though on a host whose Go cache was warm, so the 12.8
-   ratio is the fair figure.
+    The arm64 `go build` step took 219.8 seconds under QEMU, against 17.2
+    seconds natively, which is 12.8 times as long, and every build pays that.
+    The lab is one runner, and the four earlier runs ranged from 248 to 337
+    seconds, so read the ratio and not the seconds. Compare it with a native arm64 builder,
+    or with a cross-compiling build as ko does: both platforms took 19 seconds
+    with no emulation, though on a host whose Go cache was warm, so the 12.8
+    ratio is the fair figure.
 
-   </details>
+    </details>
 
 6. **The mirror copied `busybox` and `redis` with `--preserve-digests` and
    printed `matches the list` for each. Why compare the digests again after
    `--preserve-digests` already ran?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `--preserve-digests` makes the copy fail when it cannot keep the digest. The
-   comparison checks the result: that the mirror's tag holds the digest on your
-   list. A mirror is a name that someone can overwrite, and a mismatch should
-   stop the script before a Deployment pulls the wrong bytes. The lab's script
-   removes the mirrored manifest and stops on a mismatch, though in the
-   recorded run both digests matched.
+    `--preserve-digests` makes the copy fail when it cannot keep the digest. The
+    comparison checks the result: that the mirror's tag holds the digest on your
+    list. A mirror is a name that someone can overwrite, and a mismatch should
+    stop the script before a Deployment pulls the wrong bytes. The lab's script
+    removes the mirrored manifest and stops on a mismatch, though in the
+    recorded run both digests matched.
 
-   </details>
+    </details>
 
 7. **The warm BuildKit build took 3 seconds. After a one-line edit to
    `handlers.go` it took 40, against 42 cold. Is the cache broken?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. The module files did not change, so `COPY go.mod go.sum` was CACHED, but
-   the edit changed the source, so `COPY . .` and the `go build` that follows
-   ran again, and the compile took 17.3 seconds. On a module this small the
-   compile is most of the build. The cache pays off when nothing the build reads
-   changed, as with the README edit that `.dockerignore` excluded: 3 seconds,
-   every step CACHED, the same digest.
+    No. The module files did not change, so `COPY go.mod go.sum` was CACHED, but
+    the edit changed the source, so `COPY . .` and the `go build` that follows
+    ran again, and the compile took 17.3 seconds. On a module this small the
+    compile is most of the build. The cache pays off when nothing the build reads
+    changed, as with the README edit that `.dockerignore` excluded: 3 seconds,
+    every step CACHED, the same digest.
 
-   </details>
+    </details>
 
 ## Further reading
 

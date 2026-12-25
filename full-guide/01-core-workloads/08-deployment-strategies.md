@@ -1009,53 +1009,53 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why is "rolling update" still considered risky for a high-impact change, even though it's the default and has no downtime? What does canary add that rolling doesn't?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A rolling update exposes 100% of users to the new version by the end of the rollout. If the new version has a subtle bug only some requests hit, you have already degraded everyone before you can detect it and roll back. Canary keeps a small slice of traffic on the new version, you watch real signals, and abort with near-zero blast radius before promotion. Rolling validates "the binary starts and probes pass"; canary validates "real traffic looks healthy" (see §Why this exists and §Mental model).
+    A rolling update exposes 100% of users to the new version by the end of the rollout. If the new version has a subtle bug only some requests hit, you have already degraded everyone before you can detect it and roll back. Canary keeps a small slice of traffic on the new version, you watch real signals, and abort with near-zero blast radius before promotion. Rolling validates "the binary starts and probes pass"; canary validates "real traffic looks healthy" (see §Why this exists and §Mental model).
 
-   </details>
+    </details>
 
 2. **In the manual-canary recipe, the Service selects only `app: catalog` and not `track: stable|canary`. Why? What would change if the Service selector included `track: stable`?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   With `app: catalog` only, both Deployments' Pods end up in the same Service's EndpointSlice. The replica ratio determines the traffic split. If `track: stable` were added to the selector, the Service would only route to stable Pods and the canary would get zero traffic, which defeats the whole point. The trick is that the Service selector is the *shared* label, while each Deployment's `selector.matchLabels` includes track to own its own Pods exclusively (see the hands-on section, step 1).
+    With `app: catalog` only, both Deployments' Pods end up in the same Service's EndpointSlice. The replica ratio determines the traffic split. If `track: stable` were added to the selector, the Service would only route to stable Pods and the canary would get zero traffic, which defeats the whole point. The trick is that the Service selector is the *shared* label, while each Deployment's `selector.matchLabels` includes track to own its own Pods exclusively (see the hands-on section, step 1).
 
-   </details>
+    </details>
 
 3. **A teammate applies a Pod with the full baseline and the label `app: catalog` to test something. Within seconds the Service sends it requests. Which control should have stopped this, and why did the baseline not?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The baseline says how a Pod runs: non-root, read-only root, no capabilities.
-   It says nothing about who may run one, so a Pod that carries the baseline
-   passes admission. What should have stopped it is RBAC that limits who can
-   create Pods in the namespace, and every workload kind that makes them
-   (Deployments, Jobs, CronJobs and DaemonSets, not only bare Pods)
-   ([05.01](../05-security/01-authn-authz-rbac.md)), together with an admission
-   rule that accepts the `app: catalog` label only from the release's
-   ServiceAccount
-   ([05.07](../05-security/07-admission-control-and-policy-as-code.md)).
-   Narrowing the Service selector does not help, because the teammate's Pod
-   matches it by design. After any unexpected Pod, check the endpoints. The
-   extra Pod shows up there.
+    The baseline says how a Pod runs: non-root, read-only root, no capabilities.
+    It says nothing about who may run one, so a Pod that carries the baseline
+    passes admission. What should have stopped it is RBAC that limits who can
+    create Pods in the namespace, and every workload kind that makes them
+    (Deployments, Jobs, CronJobs and DaemonSets, not only bare Pods)
+    ([05.01](../05-security/01-authn-authz-rbac.md)), together with an admission
+    rule that accepts the `app: catalog` label only from the release's
+    ServiceAccount
+    ([05.07](../05-security/07-admission-control-and-policy-as-code.md)).
+    Narrowing the Service selector does not help, because the teammate's Pod
+    matches it by design. After any unexpected Pod, check the endpoints. The
+    extra Pod shows up there.
 
-   </details>
+    </details>
 
 4. **A bad image lands on `catalog-stable`, and you run `kubectl rollout undo`. The previous revision uses the tag `bookstore/catalog:dev`, which someone re-pushed last week. What did the rollback restore, and what did it leave in place?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It restored the previous pod template, so the Pods use that image reference again. The reference is a moving tag, so you get whatever the tag points to now, which may not be the build you reviewed. Pinning the image by digest is the fix, as [01.04](04-replicasets-and-deployments.md)
-explains. The rollback also leaves in place the credentials and network
-reach the bad build used. They stay valid until you rotate them
-([05.04](../05-security/04-secrets-and-cluster-hardening.md)).
+    It restored the previous pod template, so the Pods use that image reference again. The reference is a moving tag, so you get whatever the tag points to now, which may not be the build you reviewed. Pinning the image by digest is the fix, as [01.04](04-replicasets-and-deployments.md)
+    explains. The rollback also leaves in place the credentials and network
+    reach the bad build used. They stay valid until you rotate them
+    ([05.04](../05-security/04-secrets-and-cluster-hardening.md)).
 
-   </details>
+    </details>
 
 5. **A 9-stable-1-canary split should give about 10% of requests to the canary, but the canary's `http_requests_total` counter shows about 17%. List two plausible causes.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) Connection reuse: a client that opened a connection to the canary keeps sending requests over it. On persistent connections the split is per connection, not per request. (2) Stable Pods went unready, so only 5 of the 9 stable Pods took traffic. With the canary Ready, that is 1 in 6, which is about 17%. Count the Pods per track with `kubectl get pods -L track`, as the Quick Reference shows. This is why precise weights need L7 weighted routing (see [how it works under the hood](#how-it-works-under-the-hood)).
+    (1) Connection reuse: a client that opened a connection to the canary keeps sending requests over it. On persistent connections the split is per connection, not per request. (2) Stable Pods went unready, so only 5 of the 9 stable Pods took traffic. With the canary Ready, that is 1 in 6, which is about 17%. Count the Pods per track with `kubectl get pods -L track`, as the Quick Reference shows. This is why precise weights need L7 weighted routing (see [how it works under the hood](#how-it-works-under-the-hood)).
 
-   </details>
+    </details>
 
 ## Further reading
 

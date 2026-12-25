@@ -1109,37 +1109,37 @@ GitOps-bootstrap checklist (GitOps-managed when every box is ticked):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **The chapter calls Terraform's install of Argo CD an "imperative seed." Why doesn't this break GitOps purity?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   GitOps requires a reconciler that watches Git, but the reconciler itself cannot reconcile its own first installation; nothing is yet running. The "imperative seed" is the minimum bootstrap: Terraform installs Argo CD once, plus a single root Application pointing at the GitOps repo. From that moment on, the root Application is in Git, every child Application is in Git, and a separate `app-argo-cd-self.yaml` Application points at the same Helm chart Terraform used, so Argo CD self-manages thereafter. The seed is one-shot; everything continuous after that is GitOps. The chapter explicitly contrasts this with putting non-trivial manifests in Terraform, which would defeat the pattern.
+    GitOps requires a reconciler that watches Git, but the reconciler itself cannot reconcile its own first installation; nothing is yet running. The "imperative seed" is the minimum bootstrap: Terraform installs Argo CD once, plus a single root Application pointing at the GitOps repo. From that moment on, the root Application is in Git, every child Application is in Git, and a separate `app-argo-cd-self.yaml` Application points at the same Helm chart Terraform used, so Argo CD self-manages thereafter. The seed is one-shot; everything continuous after that is GitOps. The chapter explicitly contrasts this with putting non-trivial manifests in Terraform, which would defeat the pattern.
 
-   </details>
+    </details>
 
 2. **You bump `chart.version` in `app-argo-cd-self.yaml` from 7.7.10 to 8.0.0 and merge. Argo CD starts rolling itself, then gets stuck in `OutOfSync` and the UI becomes unreachable. What's the recovery?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   8.0.0 carried a breaking value change (RBAC schema, a removed flag, a chart-path rename) that the running Argo CD couldn't apply cleanly. The fallback is Terraform: re-run `terraform apply` on `argocd-bootstrap.tf` with the original pinned version (7.7.10). Terraform's `helm_release` is idempotent and re-installs Argo CD to the known-good state. Then in a non-prod cluster, validate 8.0.0 first; once green, update `var.argocd_helm_chart_version` in Terraform AND `chart.version` in the self-Application so they stay in sync. The chapter calls this the "self-management has a guardrail" pattern: Terraform is the rollback path even after Argo CD takes over.
+    8.0.0 carried a breaking value change (RBAC schema, a removed flag, a chart-path rename) that the running Argo CD couldn't apply cleanly. The fallback is Terraform: re-run `terraform apply` on `argocd-bootstrap.tf` with the original pinned version (7.7.10). Terraform's `helm_release` is idempotent and re-installs Argo CD to the known-good state. Then in a non-prod cluster, validate 8.0.0 first; once green, update `var.argocd_helm_chart_version` in Terraform AND `chart.version` in the self-Application so they stay in sync. The chapter calls this the "self-management has a guardrail" pattern: Terraform is the rollback path even after Argo CD takes over.
 
-   </details>
+    </details>
 
 3. **A teammate adds a new workload by editing `argocd/apps/app-new-service.yaml` and pushing. Nothing happens for 3 minutes. Then nothing happens for another 3. What's likely going on?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No Git webhook configured. Argo CD's default reconciliation interval is 3 minutes (180s poll); without a webhook from the Git host to the Argo CD server, every change waits up to that interval. The fix is to set up the webhook (GitHub → Argo CD `/api/webhook`, with a shared secret) so pushes trigger reconciliation in seconds. The chapter's checklist includes "Git webhook is configured": production-grade GitOps shouldn't wait on the poll loop.
+    No Git webhook configured. Argo CD's default reconciliation interval is 3 minutes (180s poll); without a webhook from the Git host to the Argo CD server, every change waits up to that interval. The fix is to set up the webhook (GitHub → Argo CD `/api/webhook`, with a shared secret) so pushes trigger reconciliation in seconds. The chapter's checklist includes "Git webhook is configured": production-grade GitOps shouldn't wait on the poll loop.
 
-   </details>
+    </details>
 
 4. **Security: a commit adds `app-rogue.yaml` with `project: default` and a source repo its author controls. What does the default project allow, and what stops that Application from syncing?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The default project allows any source repo, any cluster and every kind,
-   so the Application could create a ClusterRoleBinding. This chapter empties
-   its `sourceRepos` and `destinations`, and Argo CD then denies any
-   Application that uses it. The root project still lets the commit create
-   the Application object, so the review of `argocd/apps/` stays a control.
-   Children in `platform` cannot create Applications at all.
+    The default project allows any source repo, any cluster and every kind,
+    so the Application could create a ClusterRoleBinding. This chapter empties
+    its `sourceRepos` and `destinations`, and Argo CD then denies any
+    Application that uses it. The root project still lets the commit create
+    the Application object, so the review of `argocd/apps/` stays a control.
+    Children in `platform` cannot create Applications at all.
 
-   </details>
+    </details>
 
 ## Further reading
 

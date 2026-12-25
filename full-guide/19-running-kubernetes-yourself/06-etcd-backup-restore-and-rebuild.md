@@ -3040,113 +3040,113 @@ time the run from the decision to a verified workload:
 1. Which metric counts objects on 1.37, and why does the old one print
    nothing?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `apiserver_resource_objects`. The old `apiserver_storage_objects` is
-   deprecated since 1.34.0, and the 1.37.0 apiserver does not publish it, so
-   the grep in step 6 printed 0. The size metrics are
-   `apiserver_storage_size_bytes` and `apiserver_resource_size_estimate_bytes`.
+    `apiserver_resource_objects`. The old `apiserver_storage_objects` is
+    deprecated since 1.34.0, and the 1.37.0 apiserver does not publish it, so
+    the grep in step 6 printed 0. The size metrics are
+    `apiserver_storage_size_bytes` and `apiserver_resource_size_estimate_bytes`.
 
-   </details>
+    </details>
 
 2. Why does a restore use `--bump-revision` together with `--mark-compacted`?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A restore can send the revision backwards, and watchers and informer caches
-   hold revisions they already saw. The bump moves the restored revision past
-   them. `--mark-compacted` ends all watches and invalidates informer caches,
-   so clients list again and do not trust old state.
+    A restore can send the revision backwards, and watchers and informer caches
+    hold revisions they already saw. The bump moves the restored revision past
+    them. `--mark-compacted` ends all watches and invalidates informer caches,
+    so clients list again and do not trust old state.
 
-   </details>
+    </details>
 
 3. A snapshot is an hour old and you restore it. What is lost, and what
    happens to Pods started since?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Every write after the snapshot is lost, as the `after-snapshot` ConfigMap
-   was in step 8. The Pods started since have no object in the restored
-   keyspace, and the kubelet removed them from the runtime (3 sandboxes
-   became 1 in step 8b). Cloud objects made since are not undone, and a rotated
-   Secret comes back in its old form.
+    Every write after the snapshot is lost, as the `after-snapshot` ConfigMap
+    was in step 8. The Pods started since have no object in the restored
+    keyspace, and the kubelet removed them from the runtime (3 sandboxes
+    became 1 in step 8b). Cloud objects made since are not undone, and a rotated
+    Secret comes back in its old form.
 
-   </details>
+    </details>
 
 4. Security: an attacker reads the bucket. What do they get, and what changes
    if they also hold the age private key, or the encryption key?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Only `.db.age` files, which need the age private key. With the age key they
-   get the keyspace, but its current Secret values are ciphertext under the
-   encryption key, so they need that key too (step 10c showed the prefix in the
-   decrypted file). Step 10c also found a plaintext marker left over from
-   before encryption, so the age key alone can already reveal some values. The bucket credential on the node can also write, so a leaked one
-   lets an attacker delete or replace backups.
+    Only `.db.age` files, which need the age private key. With the age key they
+    get the keyspace, but its current Secret values are ciphertext under the
+    encryption key, so they need that key too (step 10c showed the prefix in the
+    decrypted file). Step 10c also found a plaintext marker left over from
+    before encryption, so the age key alone can already reveal some values. The bucket credential on the node can also write, so a leaked one
+    lets an attacker delete or replace backups.
 
-   </details>
+    </details>
 
 5. Security: why does the backup run from a timer on the node and not from a
    CronJob in `kube-system`?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The job needs the etcd client certificates, which sit on the node. A
-   CronJob would need a `hostPath` volume and root, and Baseline forbids
-   `hostPath`. The lab's admission config exempts `kube-system`, so the CronJob
-   would be admitted there with no review. The timer needs no Pod and no
-   exception.
+    The job needs the etcd client certificates, which sit on the node. A
+    CronJob would need a `hostPath` volume and root, and Baseline forbids
+    `hostPath`. The lab's admission config exempts `kube-system`, so the CronJob
+    would be admitted there with no review. The timer needs no Pod and no
+    exception.
 
-   </details>
+    </details>
 
 6. Why must the rebuilt node's name match the name in the snapshot?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   16 keys carry the node name, including the Node object and the Pod binding.
-   Under another name, the old Node went `NotReady`, the Pod stayed bound to
-   it, and the new kubelet never registered its own Node until it was
-   restarted (step 14). The way out is manual: delete the old Node, restart the
-   kubelet, and accept that the node loses its `control-plane` role label. The
-   node address does not need to match.
+    16 keys carry the node name, including the Node object and the Pod binding.
+    Under another name, the old Node went `NotReady`, the Pod stayed bound to
+    it, and the new kubelet never registered its own Node until it was
+    restarted (step 14). The way out is manual: delete the old Node, restart the
+    kubelet, and accept that the node loses its `control-plane` role label. The
+    node address does not need to match.
 
-   </details>
+    </details>
 
 7. What is in the kit, and which items cannot be made again?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The eight CA and service account files, the encryption config with its
-   key, `admin.conf` and the kubeadm configuration. The age private key and
-   the bucket credential are restore-time secrets that you hold apart from the
-   kit. The cluster CA key, the service account key, the encryption key and
-   the age key cannot be made again from anything else. The bucket credential
-   can be issued again.
+    The eight CA and service account files, the encryption config with its
+    key, `admin.conf` and the kubeadm configuration. The age private key and
+    the bucket credential are restore-time secrets that you hold apart from the
+    kit. The cluster CA key, the service account key, the encryption key and
+    the age key cannot be made again from anything else. The bucket credential
+    can be issued again.
 
-   </details>
+    </details>
 
 8. What is the `kubeadm-config` `dataDir` trap?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   If you restore into a new directory and leave `dataDir` in the
-   `kubeadm-config` ConfigMap at the old path, the next `kubeadm upgrade`
-   writes an etcd manifest for the old directory. Step 8c sets it to the
-   restored directory.
+    If you restore into a new directory and leave `dataDir` in the
+    `kubeadm-config` ConfigMap at the old path, the next `kubeadm upgrade`
+    writes an etcd manifest for the old directory. Step 8c sets it to the
+    restored directory.
 
-   </details>
+    </details>
 
 9. A `fio` run without `--fdatasync=1` reports 294971 write IOPS on the lab's
    disk. What does that number tell you about etcd, and what do you change?
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Nothing about etcd. Without the flag fio never syncs, so the number
-   measures buffered writes in the page cache (step 6f). Add `--fdatasync=1`
-   and read the p99 of the sync percentiles against 10 ms.
+    Nothing about etcd. Without the flag fio never syncs, so the number
+    measures buffered writes in the page cache (step 6f). Add `--fdatasync=1`
+    and read the p99 of the sync percentiles against 10 ms.
 
-   </details>
+    </details>
 
 10. Why can the lab not read etcd's own `wal_fsync_duration_seconds`
     histogram to judge the disk?

@@ -1123,7 +1123,7 @@ exit=1
 "Our dashboard shows log lines that belong to another team. It happens in
 production. I could not make it happen with one tenant on my laptop."
 
-<details>
+<details markdown="1">
 <summary>Hint</summary>
 
 The report says it needs more than one tenant. Build several with the settings
@@ -1136,7 +1136,7 @@ production would use, then look at every rule, not only one.
 "The database was unreachable for twenty minutes. The pods stayed Ready the
 whole time and kept taking requests, which all failed."
 
-<details>
+<details markdown="1">
 <summary>Hint</summary>
 
 The tests use short lists of checks. Give it a list like a real service has
@@ -1149,7 +1149,7 @@ and compare the report with the returned error.
 "I was charged twice for one invoice. Your logs show the payment provider was
 slow that afternoon."
 
-<details>
+<details markdown="1">
 <summary>Hint</summary>
 
 A slow provider is not a dead one. Write a test double that behaves like the
@@ -1162,7 +1162,7 @@ slow one.
 "Small accounts can download their orders. Ours fails every time, part of the
 way through, well inside the time limit."
 
-<details>
+<details markdown="1">
 <summary>Hint</summary>
 
 Read what the `Store` and `Cursor` comments promise, then ask whether the test
@@ -1170,7 +1170,7 @@ double keeps the same promise.
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Sealed answers for programs 3 to 6 (try first)</summary>
 
 Each fix is a patch. From your copy, print one with
@@ -1321,7 +1321,7 @@ tail -1 "$WORK/verdicts.log"
 4 of 4 verdicts matched
 ```
 
-<details>
+<details markdown="1">
 <summary>Sealed verdicts and reasons (write yours first)</summary>
 
 Run `base64 -d < sealed/patches.b64` in your copy.
@@ -1680,67 +1680,67 @@ culprit, so the answer was still exact.
 1. A teammate says that running a change's tests in the box means nothing on
    the host can be harmed. What is wrong with that?
 
-   <details>
-   <summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-   The container shares the host's kernel, so the box limits files, network
-   and privileges but is not a kernel boundary.
+    The container shares the host's kernel, so the box limits files, network
+    and privileges but is not a kernel boundary.
 
-   </details>
+    </details>
 
 2. A pull request fixes a bug, adds a test and is green. What one run tells
    you most about the new test?
 
-   <details>
-   <summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-   Run the new test against the old code. It must fail, for the reason the
-   report gave. If it passes, it does not test the fix.
+    Run the new test against the old code. It must fail, for the reason the
+    report gave. If it passes, it does not test the fix.
 
-   </details>
+    </details>
 
 3. A bisect script runs only `go test`. What goes wrong on a commit that does
    not compile?
 
-   <details>
-   <summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-   `go test` exits non-zero, so bisect marks the commit bad and may name the
-   wrong one. The script should check the build and exit 125.
+    `go test` exits non-zero, so bisect marks the commit bad and may name the
+    wrong one. The script should check the build and exit 125.
 
-   </details>
+    </details>
 
 4. Coverage of the changed function is 100.0%. What can still be wrong?
 
-   <details>
-   <summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-   The lines ran, but no test may assert anything that depends on them.
-   Program 1 had a surviving mutant in a function at 100.0%.
+    The lines ran, but no test may assert anything that depends on them.
+    Program 1 had a surviving mutant in a function at 100.0%.
 
-   </details>
+    </details>
 
 5. A workflow on `pull_request_target` checks out the pull request and runs
    its tests. Why is that a security problem?
 
-   <details>
-   <summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-   Untrusted code then runs in a job with the base repository's access,
-   including its secrets. Use `pull_request`, with a read-only token.
+    Untrusted code then runs in a job with the base repository's access,
+    including its secrets. Use `pull_request`, with a read-only token.
 
-   </details>
+    </details>
 
 6. The gate passes a change. A reviewer approves without reading the tests.
    What did the gate not check?
 
-   <details>
-   <summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-   Meaning. It does not see a test weakened through a helper or a fake, a
-   change with no test at all, or a wrong result that no test asserts.
+    Meaning. It does not see a test weakened through a helper or a fake, a
+    change with no test at all, or a wrong result that no test asserts.
 
-   </details>
+    </details>
 
 ## Further reading
 

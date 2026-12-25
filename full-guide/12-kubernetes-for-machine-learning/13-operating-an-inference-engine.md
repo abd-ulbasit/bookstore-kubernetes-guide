@@ -2684,125 +2684,125 @@ The two formulas:
 1. A dashboard shows the KV cache 87.5 percent free and four requests
    waiting. What is the limit, and what would you change first?
 
-<details>
-<summary>Show answer</summary>
+    <details>
+    <summary>Show answer</summary>
 
-The cache is not the limit. A cache that is 87.5 percent free has room for
-blocks, so the four waiting requests are waiting for a slot, which is the
-`max-num-seqs` limit. Adding cache memory will not shorten the queue. Check
-the slot count and the waiting reasons before you touch the cache.
+    The cache is not the limit. A cache that is 87.5 percent free has room for
+    blocks, so the four waiting requests are waiting for a slot, which is the
+    `max-num-seqs` limit. Adding cache memory will not shorten the queue. Check
+    the slot count and the waiting reasons before you touch the cache.
 
-</details>
+    </details>
 
 2. In the sweep, throughput stops rising at 4 users. Why is 4 the knee?
 
-<details>
-<summary>Show answer</summary>
+    <details>
+    <summary>Show answer</summary>
 
-The engine runs 4 sequences at once, because `max-num-seqs` is 4. Up to that
-point every user has a slot, and the waiting count is 0. From 8 users the
-waiting count is the user count minus 4. The extra users add queue time, and
-throughput stays near 3.77 requests per second.
+    The engine runs 4 sequences at once, because `max-num-seqs` is 4. Up to that
+    point every user has a slot, and the waiting count is 0. From 8 users the
+    waiting count is the user count minus 4. The extra users add queue time, and
+    throughput stays near 3.77 requests per second.
 
-</details>
+    </details>
 
 3. You run the Little check on a sweep row and the numbers disagree by a
    factor of three. Name two causes that are worth checking first.
 
-<details>
-<summary>Show answer</summary>
+    <details>
+    <summary>Show answer</summary>
 
-The check assumes N, X and R describe the same requests over the same window.
-Two causes are common. The window may include warm-up or cool-down time, when
-the request count and the latencies are not steady. The load generator may
-add think time, which the plain N = X x R check does not include. Fix the
-window and the model, then run the check again. A check that fails for a
-known reason is still useful, because the failure shows which assumption the
-run broke.
+    The check assumes N, X and R describe the same requests over the same window.
+    Two causes are common. The window may include warm-up or cool-down time, when
+    the request count and the latencies are not steady. The load generator may
+    add think time, which the plain N = X x R check does not include. Fix the
+    window and the model, then run the check again. A check that fails for a
+    known reason is still useful, because the failure shows which assumption the
+    run broke.
 
-</details>
+    </details>
 
 4. Qwen2.5-7B-Instruct has 7,615,616,512 parameters, so its FP8 weights take
    7,615,616,512 bytes at one byte each. A 24 GiB GPU runs at 0.90
    utilization. Using the KV size of 57,344 bytes per token, how many tokens
    fit?
 
-<details>
-<summary>Show answer</summary>
+    <details>
+    <summary>Show answer</summary>
 
-Budget: 24 GiB is 25,769,803,776 bytes. At 0.90 that is 23,192,823,398.4
-bytes. Subtract the weights, 7,615,616,512 bytes, to leave 15,577,206,886.4
-bytes. Divide by 57,344 bytes per token and round down: 271,644 tokens. The
-figure assumes the KV cache stays at two bytes per element, as the formula
-above does, and it leaves out activations. The startup log of the engine
-gives the real size, so take the number you plan with from there.
+    Budget: 24 GiB is 25,769,803,776 bytes. At 0.90 that is 23,192,823,398.4
+    bytes. Subtract the weights, 7,615,616,512 bytes, to leave 15,577,206,886.4
+    bytes. Divide by 57,344 bytes per token and round down: 271,644 tokens. The
+    figure assumes the KV cache stays at two bytes per element, as the formula
+    above does, and it leaves out activations. The startup log of the engine
+    gives the real size, so take the number you plan with from there.
 
-</details>
+    </details>
 
 5. After an engine upgrade, the cache panel on a dashboard shows no data. The
    alert on the same metric never fired. What happened, and what do you check?
 
-<details>
-<summary>Show answer</summary>
+    <details>
+    <summary>Show answer</summary>
 
-The metric was renamed. At v0.35.0 the old `gpu_cache_usage_perc` is gone,
-and the replacement is `kv_cache_usage_perc`. The panel and the alert both
-query a series that no longer exists, so the alert has nothing to evaluate
-and stays quiet. Read the release notes for the version you upgraded to,
-compare the names in `/metrics`, and update the queries. Check the alert
-after the change, with a load that makes the metric move.
+    The metric was renamed. At v0.35.0 the old `gpu_cache_usage_perc` is gone,
+    and the replacement is `kv_cache_usage_perc`. The panel and the alert both
+    query a series that no longer exists, so the alert has nothing to evaluate
+    and stays quiet. Read the release notes for the version you upgraded to,
+    compare the names in `/metrics`, and update the queries. Check the alert
+    after the change, with a load that makes the metric move.
 
-</details>
+    </details>
 
 6. The gate step runs k6 and the run exits 99. What does the CI step do, and
    what does it not do?
 
-<details>
-<summary>Show answer</summary>
+    <details>
+    <summary>Show answer</summary>
 
-Exit code 99 means a threshold failed, so the baseline comparison did not
-hold. The CI step must fail the job, and it must not retry the run until it
-passes. A retry that passes hides the regression that the gate exists to
-catch. The step records the run and the thresholds it used. The baseline
-that the run was compared with is the one for the same hardware SKU and model
-revision. In the lab, the baseline run exits 0, and a deliberately slower
-engine with 45 ms inter-token latency exits 99.
+    Exit code 99 means a threshold failed, so the baseline comparison did not
+    hold. The CI step must fail the job, and it must not retry the run until it
+    passes. A retry that passes hides the regression that the gate exists to
+    catch. The step records the run and the thresholds it used. The baseline
+    that the run was compared with is the one for the same hardware SKU and model
+    revision. In the lab, the baseline run exits 0, and a deliberately slower
+    engine with 45 ms inter-token latency exits 99.
 
-</details>
+    </details>
 
 7. Security: why does the NetworkPolicy admit only the k6 Pods and the
    Prometheus Pod, and what does an open `/metrics` reveal?
 
-<details>
-<summary>Show answer</summary>
+    <details>
+    <summary>Show answer</summary>
 
-The engine's API is the place where prompts go, so it accepts traffic only
-from the Pods that need it. The load generator sends the test traffic, and
-Prometheus scrapes the metrics. Anything else in the cluster has no reason to
-reach the engine. An open `/metrics` endpoint shows queue depth, KV cache use,
-request timings and model names. That is a map of the service's load and
-capacity, useful to a caller who wants to time an attack or size a flood.
-Keep the endpoint in the namespace, and admit only the scraper.
+    The engine's API is the place where prompts go, so it accepts traffic only
+    from the Pods that need it. The load generator sends the test traffic, and
+    Prometheus scrapes the metrics. Anything else in the cluster has no reason to
+    reach the engine. An open `/metrics` endpoint shows queue depth, KV cache use,
+    request timings and model names. That is a map of the service's load and
+    capacity, useful to a caller who wants to time an attack or size a flood.
+    Keep the endpoint in the namespace, and admit only the scraper.
 
-</details>
+    </details>
 
 8. Security: a Service named `vllm` sits in a namespace where the engine
    Pod restarts. What do you check, and what does the Pod spec do about it?
 
-<details>
-<summary>Show answer</summary>
+    <details>
+    <summary>Show answer</summary>
 
-Check the container's environment and its exit reason first. A Service named
-`vllm` makes the kubelet add environment variables that start with `VLLM_`,
-such as the port and host of that Service, to containers in the namespace.
-vLLM reads `VLLM_PORT` as its own port setting, so a value that is a URI
-can stop the engine on start and restart the container. The Pod spec sets
-`enableServiceLinks: false`, which stops the injection, and the Service can
-keep its name. In this chapter the cause is inferred from the source and the
-fix, not read from a captured log line, so the check on your own cluster is
-the environment of the running container and the last lines of its log.
+    Check the container's environment and its exit reason first. A Service named
+    `vllm` makes the kubelet add environment variables that start with `VLLM_`,
+    such as the port and host of that Service, to containers in the namespace.
+    vLLM reads `VLLM_PORT` as its own port setting, so a value that is a URI
+    can stop the engine on start and restart the container. The Pod spec sets
+    `enableServiceLinks: false`, which stops the injection, and the Service can
+    keep its name. In this chapter the cause is inferred from the source and the
+    fix, not read from a captured log line, so the check on your own cluster is
+    the environment of the running container and the last lines of its log.
 
-</details>
+    </details>
 
 ## Further reading
 

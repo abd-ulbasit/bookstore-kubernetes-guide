@@ -1041,39 +1041,39 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **A teammate applies an Ingress object on a freshly created cluster and is surprised that `curl` to the host returns connection refused. What's the missing piece, and what's the conceptual lesson?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Ingress *object* is just data: a routing table stored in the API server. Nothing forwards traffic until an **ingress controller** (a Deployment of proxy Pods) is installed; the controller watches Ingress objects and reprograms its reverse-proxy config. Lesson: in Kubernetes, declarative objects describe intent; you need both the object *and* the controller that reconciles it. An Ingress without a controller is inert (see §Mental model).
+    The Ingress *object* is just data: a routing table stored in the API server. Nothing forwards traffic until an **ingress controller** (a Deployment of proxy Pods) is installed; the controller watches Ingress objects and reprograms its reverse-proxy config. Lesson: in Kubernetes, declarative objects describe intent; you need both the object *and* the controller that reconciles it. An Ingress without a controller is inert (see §Mental model).
 
-   </details>
+    </details>
 
 2. **A teammate removes `providers.kubernetesIngress.ingressClass` from the values and sets `isDefaultClass` to `true`. They then create an Ingress in `bookstore` with no `ingressClassName`. Does Traefik route it, and why does this chapter set both values?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Yes. Without the named class, the provider processes an Ingress with no class, so the controller routes a route that nobody assigned to it. With `isDefaultClass: true`, the IngressClass also becomes the cluster default, so every classless Ingress in the cluster falls to Traefik, including ones created later. The chapter sets both: `ingressClass: traefik` keeps classless Ingresses out of the routing, and `isDefaultClass: false` keeps the class from becoming the default. Step 6 shows a classless Ingress left unrouted, with a 404 from Traefik and no backend answering. The watch lists still limit which namespaces are routed (see §IngressClass and step 2).
+    Yes. Without the named class, the provider processes an Ingress with no class, so the controller routes a route that nobody assigned to it. With `isDefaultClass: true`, the IngressClass also becomes the cluster default, so every classless Ingress in the cluster falls to Traefik, including ones created later. The chapter sets both: `ingressClass: traefik` keeps classless Ingresses out of the routing, and `isDefaultClass: false` keeps the class from becoming the default. Step 6 shows a classless Ingress left unrouted, with a 404 from Traefik and no backend answering. The watch lists still limit which namespaces are routed (see §IngressClass and step 2).
 
-   </details>
+    </details>
 
 3. **Your rewrite uses a Traefik Middleware. A teammate moves the same Ingress to another controller. What breaks, and what does it tell you about the design?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Middleware and the `router.middlewares` annotation are Traefik objects. Another controller ignores them, so the rewrite is lost and `/api/books` reaches the catalog unchanged, where it is a 404. Lesson: controller-specific features are lock-in. Keep to `Prefix`/`Exact` where you can, and treat a growing set of Middlewares as a signal to evaluate Gateway API (see §`pathType` and §Production notes).
+    The Middleware and the `router.middlewares` annotation are Traefik objects. Another controller ignores them, so the rewrite is lost and `/api/books` reaches the catalog unchanged, where it is a 404. Lesson: controller-specific features are lock-in. Keep to `Prefix`/`Exact` where you can, and treat a growing set of Middlewares as a signal to evaluate Gateway API (see §`pathType` and §Production notes).
 
-   </details>
+    </details>
 
 4. **Your TLS-enabled Ingress serves a cert error in the browser even though the Secret exists and is referenced. List two common causes.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) The certificate has no SAN matching the Ingress's `host` (`subjectAltName=DNS:bookstore.localdev.me` missing). Traefik then serves its generated default certificate, which does not match the host. (2) The `secretName` in `spec.tls` does not match the Secret's name, so Traefik has no certificate for the host and falls back to its default. Check the controller logs and `kubectl describe ingress` events (see §TLS termination).
+    (1) The certificate has no SAN matching the Ingress's `host` (`subjectAltName=DNS:bookstore.localdev.me` missing). Traefik then serves its generated default certificate, which does not match the host. (2) The `secretName` in `spec.tls` does not match the Secret's name, so Traefik has no certificate for the host and falls back to its default. Check the controller logs and `kubectl describe ingress` events (see §TLS termination).
 
-   </details>
+    </details>
 
 5. **Hands-on extension: apply `50-ingress-traefik.yaml`, then `kubectl scale deploy/traefik -n traefik --replicas=0`. What happens to in-cluster ClusterIP traffic between `storefront` and `catalog`, and what does this reveal about Ingress's scope?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   In-cluster Service-to-Service traffic is unaffected: `storefront` calling `catalog.bookstore.svc...` continues working because that's L4 ClusterIP via kube-proxy, not Ingress. External (browser) requests to `https://bookstore.localdev.me` start failing because the controller proxy is gone. This proves Ingress is specifically the **external→Service** edge (problem #4 from ch.01), not in the cluster data path (see §Mental model and §How it works under the hood).
+    In-cluster Service-to-Service traffic is unaffected: `storefront` calling `catalog.bookstore.svc...` continues working because that's L4 ClusterIP via kube-proxy, not Ingress. External (browser) requests to `https://bookstore.localdev.me` start failing because the controller proxy is gone. This proves Ingress is specifically the **external→Service** edge (problem #4 from ch.01), not in the cluster data path (see §Mental model and §How it works under the hood).
 
-   </details>
+    </details>
 
 ## Further reading
 

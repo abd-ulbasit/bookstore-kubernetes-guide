@@ -764,32 +764,32 @@ The production-Vault checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why does the chapter prefer KMS auto-unseal to manual unseal for production Vault?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   With manual unseal, each Vault restart (an upgrade, node reboot, kernel patch or eviction) needs a quorum of unseal-key holders. In an outage at 3am with one key holder on vacation, Vault stays sealed and the platform halts. KMS auto-unseal stores the unseal capability in AWS KMS keyed to the cluster's IRSA role; on restart, Vault decrypts itself and is immediately available. No person is needed at restart. The trade-off: Vault depends on KMS being reachable from the cluster.
+    With manual unseal, each Vault restart (an upgrade, node reboot, kernel patch or eviction) needs a quorum of unseal-key holders. In an outage at 3am with one key holder on vacation, Vault stays sealed and the platform halts. KMS auto-unseal stores the unseal capability in AWS KMS keyed to the cluster's IRSA role; on restart, Vault decrypts itself and is immediately available. No person is needed at restart. The trade-off: Vault depends on KMS being reachable from the cluster.
 
-   </details>
+    </details>
 
 2. **A platform engineer sets `refreshInterval: 2h` on an ExternalSecret pointing at a Vault dynamic Postgres credential with `lease_ttl: 1h`. The workload sees intermittent auth failures. What's happening?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Postgres credential's lease expires at 1h; Vault revokes the role, the password no longer authenticates. ESO doesn't sync a new credential for another full hour (2h refreshInterval), so for an hour the workload's Secret has a dead credential. The chapter's rule: `refreshInterval` MUST be shorter than the Vault lease; typically `lease_ttl / 2` so each refresh catches the credential before expiry. Fix: lower refreshInterval to 30 minutes or raise lease_ttl to 4h+; whichever, ensure refresh happens at least twice per lease window.
+    The Postgres credential's lease expires at 1h; Vault revokes the role, the password no longer authenticates. ESO doesn't sync a new credential for another full hour (2h refreshInterval), so for an hour the workload's Secret has a dead credential. The chapter's rule: `refreshInterval` MUST be shorter than the Vault lease; typically `lease_ttl / 2` so each refresh catches the credential before expiry. Fix: lower refreshInterval to 30 minutes or raise lease_ttl to 4h+; whichever, ensure refresh happens at least twice per lease window.
 
-   </details>
+    </details>
 
 3. **A tenant's ExternalSecret reads another tenant's KV path through a ClusterSecretStore whose `serviceAccountRef` names tenant A's ServiceAccount. Why does this leak, and what is the fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   ESO logs in as the ServiceAccount the store names, not the one in the ExternalSecret's namespace. Every namespace that uses the store therefore presents tenant A's identity, and Vault grants tenant A's policy to it. The fix is one namespaced SecretStore per tenant, whose ServiceAccount resolves in its own namespace and matches only that tenant's Vault role. Vault's `bound_service_account_namespaces` does the rest, and the Composition is the only producer of stores.
+    ESO logs in as the ServiceAccount the store names, not the one in the ExternalSecret's namespace. Every namespace that uses the store therefore presents tenant A's identity, and Vault grants tenant A's policy to it. The fix is one namespaced SecretStore per tenant, whose ServiceAccount resolves in its own namespace and matches only that tenant's Vault role. Vault's `bound_service_account_namespaces` does the rest, and the Composition is the only producer of stores.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: read a dynamic Postgres credential from Vault: `vault read database/creds/bookstore-platform-acme-books`. Copy the username, then run `vault lease revoke <lease_id>` and try to connect with that username.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Vault revokes the lease: the username/password no longer authenticates against Postgres because the revocation SQL has run (the role was `DROP`'d). The connection fails immediately with an auth error. This is the chapter's claim made concrete: rotation isn't an operation, it's the natural lifecycle. A leaked dynamic credential works until its lease ends, or until one API call (`lease revoke`) ends it. Static credentials in Postgres would require connecting, running `ALTER USER ... PASSWORD`, redistributing to consumers, which takes minutes to hours of coordination. Dynamic credentials collapse that to seconds.
+    Vault revokes the lease: the username/password no longer authenticates against Postgres because the revocation SQL has run (the role was `DROP`'d). The connection fails immediately with an auth error. This is the chapter's claim made concrete: rotation isn't an operation, it's the natural lifecycle. A leaked dynamic credential works until its lease ends, or until one API call (`lease revoke`) ends it. Static credentials in Postgres would require connecting, running `ALTER USER ... PASSWORD`, redistributing to consumers, which takes minutes to hours of coordination. Dynamic credentials collapse that to seconds.
 
-   </details>
+    </details>
 
 ## Further reading
 

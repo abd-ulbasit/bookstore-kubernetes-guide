@@ -892,69 +892,69 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Explain the role split between `Gateway` and `HTTPRoute` and why it's a security improvement over a single-object Ingress with RBAC.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `Gateway` (platform-owned) defines listeners, TLS, and *who may attach
-   routes*: concentrated edge concerns. `HTTPRoute` (app-team-owned) declares
-   per-team paths/filters/backends. RBAC can grant app teams HTTPRoute in
-   their namespace *without* granting Gateway or TLS Secret access, which is
-   impossible with Ingress where one object mixes both concerns. Route
-   attachment is opt-in through the Gateway's `allowedRoutes`, and a
-   cross-namespace backend or certificate is opt-in through `ReferenceGrant`,
-   not implicit (see §Mental model and §Persona separation diagram).
+    `Gateway` (platform-owned) defines listeners, TLS, and *who may attach
+    routes*: concentrated edge concerns. `HTTPRoute` (app-team-owned) declares
+    per-team paths/filters/backends. RBAC can grant app teams HTTPRoute in
+    their namespace *without* granting Gateway or TLS Secret access, which is
+    impossible with Ingress where one object mixes both concerns. Route
+    attachment is opt-in through the Gateway's `allowedRoutes`, and a
+    cross-namespace backend or certificate is opt-in through `ReferenceGrant`,
+    not implicit (see §Mental model and §Persona separation diagram).
 
-   </details>
+    </details>
 
 2. **A teammate applies an HTTPRoute and sees `status.parents[].conditions[]: Accepted=True` but `ResolvedRefs=False`. What does this tell them, and what's the typical fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Gateway accepted the route attachment, but at least one `backendRefs` couldn't be resolved: typically a wrong Service name/port, the backend is in a different namespace without a `ReferenceGrant`, or the kind isn't supported. Fix: `kubectl describe httproute` to see the specific message; double-check Service exists in the same namespace (or add ReferenceGrant for cross-ns) and the port number matches the Service's `spec.ports[].port` (see §Status conditions).
+    The Gateway accepted the route attachment, but at least one `backendRefs` couldn't be resolved: typically a wrong Service name/port, the backend is in a different namespace without a `ReferenceGrant`, or the kind isn't supported. Fix: `kubectl describe httproute` to see the specific message; double-check Service exists in the same namespace (or add ReferenceGrant for cross-ns) and the port number matches the Service's `spec.ports[].port` (see §Status conditions).
 
-   </details>
+    </details>
 
 3. **Your `nginx.ingress.kubernetes.io/rewrite-target: /$2` annotation works perfectly on ingress-nginx. You're evaluating Cilium's Gateway implementation. Why is the Gateway API form (`URLRewrite` + `ReplacePrefixMatch`) a meaningful improvement here?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The annotation is *string soup*: unvalidated, controller-specific, fails silently if misspelled, and unportable. `URLRewrite` is a schema-validated typed filter in the spec: `kubectl apply --dry-run=server` rejects malformed configs, the semantics are conformance-tested across implementations, and migrating to Cilium/Envoy Gateway/GKE Gateway keeps the same `HTTPRoute` yaml working. The forward-compatibility is real: this is the difference between a portable spec and per-vendor sugar (see §Why it supersedes Ingress).
+    The annotation is *string soup*: unvalidated, controller-specific, fails silently if misspelled, and unportable. `URLRewrite` is a schema-validated typed filter in the spec: `kubectl apply --dry-run=server` rejects malformed configs, the semantics are conformance-tested across implementations, and migrating to Cilium/Envoy Gateway/GKE Gateway keeps the same `HTTPRoute` yaml working. The forward-compatibility is real: this is the difference between a portable spec and per-vendor sugar (see §Why it supersedes Ingress).
 
-   </details>
+    </details>
 
 4. **The Bookstore's Gateway and HTTPRoute are both in `bookstore`. A platform team moves the Gateway to a shared `edge` namespace and keeps the route in `bookstore`. What must change, and which object controls each part?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Two things change. The route's `parentRefs` must name the Gateway's
-   namespace, `namespace: edge`. Without it the route looks for the Gateway in
-   its own namespace, never finds it, and never attaches. Attachment is the
-   Gateway owner's decision: the `edge` Gateway's `allowedRoutes` must select
-   the `bookstore` namespace, for example with a label selector, and the
-   `bookstore` namespace must carry that label. No ReferenceGrant governs the
-   attachment. The route's backends are Services in
-   `bookstore`, and the route sits there too, so nothing crosses a namespace
-   for them. The exception is the TLS Secret: if it stays in `bookstore` while
-   the Gateway runs in `edge`, the `bookstore` namespace needs a
-   ReferenceGrant from `Gateway` in `edge` to `Secret`. See the step 3 and
-   step 4 sections.
+    Two things change. The route's `parentRefs` must name the Gateway's
+    namespace, `namespace: edge`. Without it the route looks for the Gateway in
+    its own namespace, never finds it, and never attaches. Attachment is the
+    Gateway owner's decision: the `edge` Gateway's `allowedRoutes` must select
+    the `bookstore` namespace, for example with a label selector, and the
+    `bookstore` namespace must carry that label. No ReferenceGrant governs the
+    attachment. The route's backends are Services in
+    `bookstore`, and the route sits there too, so nothing crosses a namespace
+    for them. The exception is the TLS Secret: if it stays in `bookstore` while
+    the Gateway runs in `edge`, the `bookstore` namespace needs a
+    ReferenceGrant from `Gateway` in `edge` to `Secret`. See the step 3 and
+    step 4 sections.
 
-   </details>
+    </details>
 
 5. **Hands-on extension: apply `51-gateway.yaml` to a cluster *without* a Gateway controller. Read the Gateway's status. What do you observe, and what does it teach about CRDs versus controllers?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The API server accepts the objects, because the CRDs validate them. Nothing
-   reconciles them, so the Gateway's `Accepted` and `Programmed` conditions
-   stay `Unknown` with the reason `Pending`. Captured on the lab, before
-   Traefik was installed:
+    The API server accepts the objects, because the CRDs validate them. Nothing
+    reconciles them, so the Gateway's `Accepted` and `Programmed` conditions
+    stay `Unknown` with the reason `Pending`. Captured on the lab, before
+    Traefik was installed:
 
-   <!-- gate: output -->
-   ```text
-   {"conditions":[{"lastTransitionTime":"1970-01-01T00:00:00Z","message":"Waiting for controller","reason":"Pending","status":"Unknown","type":"Accepted"},{"lastTransitionTime":"1970-01-01T00:00:00Z","message":"Waiting for controller","reason":"Pending","status":"Unknown","type":"Programmed"}]}
-   ```
+    <!-- gate: output -->
+    ```text
+    {"conditions":[{"lastTransitionTime":"1970-01-01T00:00:00Z","message":"Waiting for controller","reason":"Pending","status":"Unknown","type":"Accepted"},{"lastTransitionTime":"1970-01-01T00:00:00Z","message":"Waiting for controller","reason":"Pending","status":"Unknown","type":"Programmed"}]}
+    ```
 
-   CRDs install the schema, and a controller that claims the GatewayClass's
-   `controllerName` does the work. Both pieces are needed, as with an Ingress
-   object and its controller (see step 1).
+    CRDs install the schema, and a controller that claims the GatewayClass's
+    `controllerName` does the work. Both pieces are needed, as with an Ingress
+    object and its controller (see step 1).
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -1206,32 +1206,32 @@ Developer-experience checklist (the platform is delivering DX when all six are y
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **The chapter calls the GitOps-cycle inner loop a "compounding developer-velocity tax." Why is the illustrative 6-minute round trip worse than it sounds?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Take the illustrative 6-minute round trip per save-and-test cycle. A developer doing 30-50 iterations a day (a normal debug session for a real bug) spends 3-5 hours just *waiting*. Multiply by 10 engineers and the team loses 30-50 person-hours per day to inner-loop friction. That's worse than it sounds because it also shapes *what the engineers attempt*. They avoid riskier experiments (refactors, exploratory rewrites) because the cycle time makes failure expensive. The compounding effect is the team architecting around the friction instead of doing the right thing.
+    Take the illustrative 6-minute round trip per save-and-test cycle. A developer doing 30-50 iterations a day (a normal debug session for a real bug) spends 3-5 hours just *waiting*. Multiply by 10 engineers and the team loses 30-50 person-hours per day to inner-loop friction. That's worse than it sounds because it also shapes *what the engineers attempt*. They avoid riskier experiments (refactors, exploratory rewrites) because the cycle time makes failure expensive. The compounding effect is the team architecting around the friction instead of doing the right thing.
 
-   </details>
+    </details>
 
 2. **A developer needs to debug an interaction between the payments service and a real Stripe webhook. Skaffold or Telepresence with intercept: which fits better, and why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Telepresence, with a personal intercept, for requests you send yourself. A header such as `x-dev: alice` selects them, and other developers' traffic is untouched. A third-party webhook is a poor fit for that: Stripe's delivery carries no custom header, so the intercept cannot select it. For the real delivery, forward Stripe's test events from its CLI to a dev endpoint your laptop serves. Skaffold's rebuild-redeploy is the wrong shape here too, because each iteration would re-fire the event.
+    Telepresence, with a personal intercept, for requests you send yourself. A header such as `x-dev: alice` selects them, and other developers' traffic is untouched. A third-party webhook is a poor fit for that: Stripe's delivery carries no custom header, so the intercept cannot select it. For the real delivery, forward Stripe's test events from its CLI to a dev endpoint your laptop serves. Skaffold's rebuild-redeploy is the wrong shape here too, because each iteration would re-fire the event.
 
-   </details>
+    </details>
 
 3. **A team turns on Telepresence on the **production** cluster's Traffic Manager so on-call engineers can "debug live issues." What's the chapter's warning?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Telepresence on production is the canonical "data exfiltration vector": anyone with cluster access who can install an intercept can re-route real production traffic, including real customer requests and the credentials/PII they carry, to a developer laptop. The chapter restricts Traffic Manager installation to dev cluster(s) only; production debugging is done via observability (traces, logs, metrics) and ephemeral debug Pods, not by re-routing live traffic. If on-call needs to repro a bug, they reproduce it in dev with the user's request shape, not by snooping prod.
+    Telepresence on production is the canonical "data exfiltration vector": anyone with cluster access who can install an intercept can re-route real production traffic, including real customer requests and the credentials/PII they carry, to a developer laptop. The chapter restricts Traffic Manager installation to dev cluster(s) only; production debugging is done via observability (traces, logs, metrics) and ephemeral debug Pods, not by re-routing live traffic. If on-call needs to repro a bug, they reproduce it in dev with the user's request shape, not by snooping prod.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: run `skaffold dev` on the catalog service against a dev namespace. Edit `catalog.go`, save, and measure the rebuild-to-redeploy cycle.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   There is no sync mode for this service. The Go binary is compiled into a distroless, read-only image, so each save runs a full build, push and Pod restart. Measure the cycle on your own machine and registry. The lever is layer caching: the steps that copy unchanged modules should stay cached, so only the compile and the copy repeat. The point matches the chapter's: the inner loop gets shorter without skipping the image production runs.
+    There is no sync mode for this service. The Go binary is compiled into a distroless, read-only image, so each save runs a full build, push and Pod restart. Measure the cycle on your own machine and registry. The lever is layer caching: the steps that copy unchanged modules should stay cached, so only the compile and the copy repeat. The point matches the chapter's: the inner loop gets shorter without skipping the image production runs.
 
-   </details>
+    </details>
 
 ## Further reading
 

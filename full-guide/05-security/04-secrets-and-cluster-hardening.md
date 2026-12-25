@@ -1018,80 +1018,80 @@ Checklist:
 
 1. **Encryption at rest is on, with KMS v2. A developer with `get` on Secrets
    runs `kubectl get secret db-credentials -o yaml`. What do they see?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   They see the base64 of the plaintext, as before. Encryption at rest acts on
-   the bytes stored in etcd. The apiserver decrypts on read for any caller the
-   RBAC allows. The threat it removes is a reader of etcd files or backups. RBAC
-   still decides who gets the value through the API.
+    They see the base64 of the plaintext, as before. Encryption at rest acts on
+    the bytes stored in etcd. The apiserver decrypts on read for any caller the
+    RBAC allows. The threat it removes is a reader of etcd files or backups. RBAC
+    still decides who gets the value through the API.
 
-   </details>
+    </details>
 
 2. **You list `identity` first and a `secretbox` provider second, then restart
    the apiserver and create a new Secret. What is stored, and what makes the old
    Secrets encrypted?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The first provider writes, so `identity` stores the new Secret as plaintext.
-   Only a provider listed first encrypts writes. The restart does not rewrite
-   the old Secrets either. Put the encrypting key first, then run
-   `kubectl get secrets --all-namespaces -o json | kubectl replace -f -` to
-   rewrite every Secret under it. Keep `identity` last until every Secret is
-   encrypted, then remove it and restart the apiserver (step 8b).
+    The first provider writes, so `identity` stores the new Secret as plaintext.
+    Only a provider listed first encrypts writes. The restart does not rewrite
+    the old Secrets either. Put the encrypting key first, then run
+    `kubectl get secrets --all-namespaces -o json | kubectl replace -f -` to
+    rewrite every Secret under it. Keep `identity` last until every Secret is
+    encrypted, then remove it and restart the apiserver (step 8b).
 
-   </details>
+    </details>
 
 3. **You are rotating a key. Why does the new key go in as the second entry
    first, and only then as the first? Why must the old key stay until every
    Secret is rewritten?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Phase one adds the new key second. Every apiserver reloads it and can then
-   decrypt data written under it, before any apiserver writes with it. Phase
-   two makes it first, so new writes use it, and each apiserver must reload
-   that change. Written in the other order, with the new key first at once, an
-   apiserver that has not reloaded yet could not read data that a reloaded one
-   had already written with it. The old key stays
-   so it can still decrypt the data it wrote before the rewrite. Remove it only
-   after the rewrite and a tested backup. Removing it earlier leaves objects
-   that no configured key can read. A single apiserver can collapse the two
-   phases, as the lab does, but a highly available control plane cannot.
+    Phase one adds the new key second. Every apiserver reloads it and can then
+    decrypt data written under it, before any apiserver writes with it. Phase
+    two makes it first, so new writes use it, and each apiserver must reload
+    that change. Written in the other order, with the new key first at once, an
+    apiserver that has not reloaded yet could not read data that a reloaded one
+    had already written with it. The old key stays
+    so it can still decrypt the data it wrote before the rewrite. Remove it only
+    after the rewrite and a tested backup. Removing it earlier leaves objects
+    that no configured key can read. A single apiserver can collapse the two
+    phases, as the lab does, but a highly available control plane cannot.
 
-   </details>
+    </details>
 
 4. **A Pod gets `DB_PASSWORD` from a Secret as an environment variable. The
    password is rotated. What does the process see, and what would you change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The process keeps the old value until the container restarts, because the
-   variable is set when the container starts. The lab showed this: after the
-   patch, `/proc/1/environ` still held the old value while the mounted file held
-   the new one. Mount the Secret as a file instead, and have the app reread it.
-   The variable is also set for every process the container starts, including
-   an exec session, so a value in the environment reaches each of them. In the
-   lab's Pod the mounted file was no less readable, because every process ran
-   as the same UID. The difference the lab shows is rotation.
+    The process keeps the old value until the container restarts, because the
+    variable is set when the container starts. The lab showed this: after the
+    patch, `/proc/1/environ` still held the old value while the mounted file held
+    the new one. Mount the Secret as a file instead, and have the app reread it.
+    The variable is also set for every process the container starts, including
+    an exec session, so a value in the environment reaches each of them. In the
+    lab's Pod the mounted file was no less readable, because every process ran
+    as the same UID. The difference the lab shows is rotation.
 
-   </details>
+    </details>
 
 5. **A ServiceAccount holds a Role that grants `list` on Secrets with
    `resourceNames` set to one Secret name. Does the rule limit what the account
    can read?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The rule narrows a `list` only when the request carries a `metadata.name`
-   field selector that matches the name in the rule. The
-   [RBAC reference](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources)
-   says a client must include that selector to be authorized, so a bare `list`
-   is denied rather than narrowed. A `list` with no restriction, which the
-   lister identity in
-   [Part 05 ch.01](01-authn-authz-rbac.md#path-f-list-on-secrets-returns-every-value)
-   holds, reads every value in the namespace, and that chapter's Path F step
-   shows it. `list` or `watch` without `resourceNames` reads every Secret in the
-   namespace, as the Secret page says. For a workload, grant `get` with
-   `resourceNames` for the Secrets it needs.
+    The rule narrows a `list` only when the request carries a `metadata.name`
+    field selector that matches the name in the rule. The
+    [RBAC reference](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources)
+    says a client must include that selector to be authorized, so a bare `list`
+    is denied rather than narrowed. A `list` with no restriction, which the
+    lister identity in
+    [Part 05 ch.01](01-authn-authz-rbac.md#path-f-list-on-secrets-returns-every-value)
+    holds, reads every value in the namespace, and that chapter's Path F step
+    shows it. `list` or `watch` without `resourceNames` reads every Secret in the
+    namespace, as the Secret page says. For a workload, grant `get` with
+    `resourceNames` for the Secrets it needs.
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -1744,68 +1744,68 @@ sharing:
    mode, and which in CDI mode? What does the switch that closes it without an
    upgrade cost, and what does it leave open?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-Legacy mode is exposed up to and including 1.17.7, and CDI mode only before
-1.17.5. The switch is `features.disable-cuda-compat-lib-hook = true`, or
-`disable-cuda-compat-lib-hook` in the operator's opt-in features. It also
-removes the toolkit's CUDA forward-compatibility support, so a matrix pass
-that rests on a `branch` clause stops being true on that node. It closes
-CVE-2025-23266 only: CVE-2025-23267, in the `update-ldcache` hook, has the
-same affected range and stays open. The upgrade to toolkit 1.17.8 closes
-both, and CVE-2026-24260 needs 1.19.1.
+    Legacy mode is exposed up to and including 1.17.7, and CDI mode only before
+    1.17.5. The switch is `features.disable-cuda-compat-lib-hook = true`, or
+    `disable-cuda-compat-lib-hook` in the operator's opt-in features. It also
+    removes the toolkit's CUDA forward-compatibility support, so a matrix pass
+    that rests on a `branch` clause stops being true on that node. It closes
+    CVE-2025-23266 only: CVE-2025-23267, in the `update-ldcache` hook, has the
+    same affected range and stays open. The upgrade to toolkit 1.17.8 closes
+    both, and CVE-2026-24260 needs 1.19.1.
 
-</details>
+    </details>
 
 2. **Security.** Why is an image with `NVIDIA_VISIBLE_DEVICES=all` a risk,
    and what changes that?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-The base CUDA images set `all`, and where the runtime reads that variable it
-asks for every GPU on the node, whatever the Pod requested. CDI mode (the
-operator's `cdi.enabled`, true by default since GPU Operator 25.10.0) sets
-the variable to `void` in the specs it generates. When
-`accept-nvidia-visible-devices-as-volume-mounts` is true (the default is
-false), `void` stops the runtime adding devices through volume-mount
-requests. Whether an image's `all` reaches a Pod with no GPU request depends
-on which runtime handles it. The lab could not show this, because kind has no
-GPU (step 16).
+    The base CUDA images set `all`, and where the runtime reads that variable it
+    asks for every GPU on the node, whatever the Pod requested. CDI mode (the
+    operator's `cdi.enabled`, true by default since GPU Operator 25.10.0) sets
+    the variable to `void` in the specs it generates. When
+    `accept-nvidia-visible-devices-as-volume-mounts` is true (the default is
+    false), `void` stops the runtime adding devices through volume-mount
+    requests. Whether an image's `all` reaches a Pod with no GPU request depends
+    on which runtime handles it. The lab could not show this, because kind has no
+    GPU (step 16).
 
-</details>
+    </details>
 
 3. **Security.** Why does the validation flavor carry the toleration, and what
    else must it carry in a fleet?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-Kueue adds a flavor's tolerations to the Pods it admits, so only Pods admitted
-through the validation queue reach the unvalidated node. The toleration only
-permits, so the flavor or the Job must also select the node under test, or
-the Job can land on any in-service GPU node with a free GPU. A Pod can also
-write the toleration into its own spec, which a ValidatingAdmissionPolicy
-closes. The lab runs neither control.
+    Kueue adds a flavor's tolerations to the Pods it admits, so only Pods admitted
+    through the validation queue reach the unvalidated node. The toleration only
+    permits, so the flavor or the Job must also select the node under test, or
+    the Job can land on any in-service GPU node with a free GPU. A Pod can also
+    write the toleration into its own spec, which a ValidatingAdmissionPolicy
+    closes. The lab runs neither control.
 
-</details>
+    </details>
 
 4. The quota counts names. What does `renameByDefault: false` do to a Pod that
    requests one `nvidia.com/gpu` on a time-sliced node, and why does a MIG
    layout change need a drain first?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-The replicas keep the name `nvidia.com/gpu`, so a request for 1 gets one
-replica and draws from the same quota as a whole card. With `true` the name is
-`nvidia.com/gpu.shared`, with its own quota. A layout change needs a drain
-because the MIG manager stops the operator's GPU operands and needs the GPUs
-free of user workloads, and it does not drain tenant Pods for you. On Ampere,
-enabling MIG mode also waits while a client uses the GPU.
+    The replicas keep the name `nvidia.com/gpu`, so a request for 1 gets one
+    replica and draws from the same quota as a whole card. With `true` the name is
+    `nvidia.com/gpu.shared`, with its own quota. A layout change needs a drain
+    because the MIG manager stops the operator's GPU operands and needs the GPUs
+    free of user workloads, and it does not drain tenant Pods for you. On Ampere,
+    enabling MIG mode also waits while a client uses the GPU.
 
-</details>
+    </details>
 
 ## Further reading
 

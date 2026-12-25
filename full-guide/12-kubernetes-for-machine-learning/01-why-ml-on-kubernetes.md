@@ -598,39 +598,39 @@ Checklist (before any ML workload lands):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Name three things that are genuinely different about ML workloads vs the stateless web app you built in Parts 00-09.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) **GPUs are countable, non-overcommittable resources**: you can't oversubscribe a GPU like CPU; one Pod gets the device or it doesn't. (2) **Gang scheduling**: a distributed training job needs all 8 workers running simultaneously or none of them are useful; partial placement = deadlock. (3) **Long jobs + checkpointing**: a 6-hour training run can't be casually preempted; the workload needs to checkpoint to durable storage and resume. Bonus: data gravity (TB-scale datasets where compute moves to data, not data to compute) and cost profile ($$$ per GPU-hour means utilization is the headline metric).
+    (1) **GPUs are countable, non-overcommittable resources**: you can't oversubscribe a GPU like CPU; one Pod gets the device or it doesn't. (2) **Gang scheduling**: a distributed training job needs all 8 workers running simultaneously or none of them are useful; partial placement = deadlock. (3) **Long jobs + checkpointing**: a 6-hour training run can't be casually preempted; the workload needs to checkpoint to durable storage and resume. Bonus: data gravity (TB-scale datasets where compute moves to data, not data to compute) and cost profile ($$$ per GPU-hour means utilization is the headline metric).
 
-   </details>
+    </details>
 
 2. **A teammate says "let's run our notebooks and training on EC2 directly, not Kubernetes: it's simpler." What's the counter-argument?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   You already have Kubernetes for the web tier. Bespoke ML infra adds a separate scheduler, security model, identity, networking, secrets, logging, monitoring, CI/CD, and on-call, all of which exist for the web tier. Kubernetes gives you uniform primitives: GPU as a resource (request it in a Pod spec), Job for training, Deployment for serving, ResourceQuota for tenant fairness, IRSA for S3, Prometheus for metrics. ML on EC2 means rebuilding all of that for one workload type. "Simpler today" almost always means "more painful at year two" when you need multi-tenant fairness, autoscaling, or audit.
+    You already have Kubernetes for the web tier. Bespoke ML infra adds a separate scheduler, security model, identity, networking, secrets, logging, monitoring, CI/CD, and on-call, all of which exist for the web tier. Kubernetes gives you uniform primitives: GPU as a resource (request it in a Pod spec), Job for training, Deployment for serving, ResourceQuota for tenant fairness, IRSA for S3, Prometheus for metrics. ML on EC2 means rebuilding all of that for one workload type. "Simpler today" almost always means "more painful at year two" when you need multi-tenant fairness, autoscaling, or audit.
 
-   </details>
+    </details>
 
 3. **Map each ML workload type to its Kubernetes primitive: interactive notebook, single-node training, multi-node training, batch inference, online serving, scheduled retrain.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Interactive notebook → long-lived Pod with PVC (often via JupyterHub StatefulSet); single-node training → Job or Argo Workflow step; multi-node training → JobSet or PyTorchJob (gang-scheduled); batch inference → Job processing from queue/S3; online serving → Deployment + Service + HPA (or KServe `InferenceService`); scheduled retrain → CronJob or CronWorkflow triggering a Workflow. The point of the chapter is that none of these need bespoke control planes; the existing K8s primitives cover them with ML-specific operators on top.
+    Interactive notebook → long-lived Pod with PVC (often via JupyterHub StatefulSet); single-node training → Job or Argo Workflow step; multi-node training → JobSet or PyTorchJob (gang-scheduled); batch inference → Job processing from queue/S3; online serving → Deployment + Service + HPA (or KServe `InferenceService`); scheduled retrain → CronJob or CronWorkflow triggering a Workflow. The point of the chapter is that none of these need bespoke control planes; the existing K8s primitives cover them with ML-specific operators on top.
 
-   </details>
+    </details>
 
 4. **The training image runs as root by default. What does `restricted` do with a Pod that uses it, and which fields change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `restricted` refuses the Pod at admission, with one message per failed check: `allowPrivilegeEscalation`, `capabilities`, `runAsNonRoot` and `seccompProfile`. The fix is the baseline from 01.01: set those fields and a numeric `runAsUser` that the image declares. Setting `runAsNonRoot: true` on an image that runs as root does not help, because the kubelet refuses to start the container. The image itself has to get a non-root user in its Dockerfile. ch.02 works through this footgun for a GPU image.
+    `restricted` refuses the Pod at admission, with one message per failed check: `allowPrivilegeEscalation`, `capabilities`, `runAsNonRoot` and `seccompProfile`. The fix is the baseline from 01.01: set those fields and a numeric `runAsUser` that the image declares. Setting `runAsNonRoot: true` on an image that runs as root does not help, because the kubelet refuses to start the container. The image itself has to get a non-root user in its Dockerfile. ch.02 works through this footgun for a GPU image.
 
-   </details>
+    </details>
 
 5. **A data scientist wants to load `model.joblib` from a bucket another team owns. What is the risk, and which control comes first?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   joblib files are pickle-based, and unpickling can run arbitrary code during the load, as the [Python `pickle` documentation](https://docs.python.org/3/library/pickle.html) and the [`joblib.load` reference](https://joblib.readthedocs.io/en/stable/generated/joblib.load.html) warn. Loading the file runs the file author's code, so treat the artifact as code. The first control is to load only an artifact whose digest matches the record from the training run, from a read-only mount in a restricted Pod. ch.06 covers the load-time check, and ch.07 records the digest.
+    joblib files are pickle-based, and unpickling can run arbitrary code during the load, as the [Python `pickle` documentation](https://docs.python.org/3/library/pickle.html) and the [`joblib.load` reference](https://joblib.readthedocs.io/en/stable/generated/joblib.load.html) warn. Loading the file runs the file author's code, so treat the artifact as code. The first control is to load only an artifact whose digest matches the record from the training run, from a read-only mount in a restricted Pod. ch.06 covers the load-time check, and ch.07 records the digest.
 
-   </details>
+    </details>
 
 ## Further reading
 

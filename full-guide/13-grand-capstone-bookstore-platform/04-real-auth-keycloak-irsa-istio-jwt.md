@@ -823,39 +823,39 @@ Checklist (auth is wired correctly when all six are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why use Keycloak realms (per-tenant) when one realm-with-groups would also work?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Realm-per-tenant gives strict isolation: separate signing keys (so token leakage in tenant A doesn't compromise tenant B), separate user databases (no shared password store), separate admin scope (tenant-A admins can't see tenant-B users), separate identity-provider integrations (tenant A federates with Okta, tenant B with Azure AD). One realm with groups is simpler but loses these properties. The trade: realm-per-tenant scales operationally to a few hundred tenants; for thousands, shared-realm-with-strong-attribute-scoping is the answer. Bookstore v2 picks per-tenant realms because tenants are sub-100 and isolation is the contract.
+    Realm-per-tenant gives strict isolation: separate signing keys (so token leakage in tenant A doesn't compromise tenant B), separate user databases (no shared password store), separate admin scope (tenant-A admins can't see tenant-B users), separate identity-provider integrations (tenant A federates with Okta, tenant B with Azure AD). One realm with groups is simpler but loses these properties. The trade: realm-per-tenant scales operationally to a few hundred tenants; for thousands, shared-realm-with-strong-attribute-scoping is the answer. Bookstore v2 picks per-tenant realms because tenants are sub-100 and isolation is the contract.
 
-   </details>
+    </details>
 
 2. **A workload Pod with IRSA can't read S3. The error is `Could not load credentials from any provider`. The SA annotation is set. Walk through the diagnosis.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) Is the EKS Pod Identity webhook running and not excluding the tenant namespace? Without it, no `AWS_*` env vars are injected. (2) Is the projected token volume mounted? `kubectl exec -- ls /var/run/secrets/eks.amazonaws.com/serviceaccount/token` should show the file. (3) Does the IAM role trust policy's `sub` condition match `system:serviceaccount:bookstore-platform-<tenant>:<sa>`? A wildcard trust policy is the most common misconfiguration: it works in dev and fails security review. (4) Is the audience `sts.amazonaws.com`? (5) Is the OIDC provider registered for *this* cluster's issuer URL on the AWS side? Most common: (3). The trust policy was copied from another cluster.
+    (1) Is the EKS Pod Identity webhook running and not excluding the tenant namespace? Without it, no `AWS_*` env vars are injected. (2) Is the projected token volume mounted? `kubectl exec -- ls /var/run/secrets/eks.amazonaws.com/serviceaccount/token` should show the file. (3) Does the IAM role trust policy's `sub` condition match `system:serviceaccount:bookstore-platform-<tenant>:<sa>`? A wildcard trust policy is the most common misconfiguration: it works in dev and fails security review. (4) Is the audience `sts.amazonaws.com`? (5) Is the OIDC provider registered for *this* cluster's issuer URL on the AWS side? Most common: (3). The trust policy was copied from another cluster.
 
-   </details>
+    </details>
 
 3. **Your `RequestAuthentication` is applied, and a request with no token to `/api/books` returns 200. What is missing?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `RequestAuthentication` validates a token only if one is present, so it passes a request without one. Istio allows a request when no ALLOW policy selects the workload. The fix is the `require-jwt-api` AuthorizationPolicy: once an ALLOW policy selects the gateway, a request that matches no ALLOW is denied, and a request with no token gets 403. Do not add a DENY policy with an empty rule to "force" the default: an empty rule matches every request, and a DENY is evaluated first, so it denies the allowed paths too.
+    `RequestAuthentication` validates a token only if one is present, so it passes a request without one. Istio allows a request when no ALLOW policy selects the workload. The fix is the `require-jwt-api` AuthorizationPolicy: once an ALLOW policy selects the gateway, a request that matches no ALLOW is denied, and a request with no token gets 403. Do not add a DENY policy with an empty rule to "force" the default: an empty rule matches every request, and a DENY is evaluated first, so it denies the allowed paths too.
 
-   </details>
+    </details>
 
 4. **You rotate the Keycloak signing key. For 30 minutes, about 5% of requests fail with "invalid signature." Why, and what's the fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Istiod refreshes the JWKS every 20 minutes by default, and the gateway takes its keys from istiod. Tokens signed with the new key fail until that refresh reaches the gateway. The fix is in the rotation window: keep the old key published for at least the access-token lifetime plus the refresh, which is 35 minutes at the 15-minute lifetime used here. The production notes set a day. A shorter window, or a rotation that removes the old key at once, produces exactly this failure for every token signed before the rotation.
+    Istiod refreshes the JWKS every 20 minutes by default, and the gateway takes its keys from istiod. Tokens signed with the new key fail until that refresh reaches the gateway. The fix is in the rotation window: keep the old key published for at least the access-token lifetime plus the refresh, which is 35 minutes at the 15-minute lifetime used here. The production notes set a day. A shorter window, or a rotation that removes the old key at once, produces exactly this failure for every token signed before the rotation.
 
-   </details>
+    </details>
 
 5. **Hands-on: configure the gateway to validate JWTs from Keycloak. Test with no token, an invalid token, and a valid token. What status codes do you see?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   No token on `/api/*`: 403, because the AuthorizationPolicy requires a principal. An invalid token: 401, because RequestAuthentication rejects it. A valid token from the realm: not 401 or 403, because the policy lets it through and routing decides the rest. An expired token gets 401 through the same verification step. A token whose `iss` or `aud` is not configured also gets 401. The lesson: each failure mode has a distinct status, so an incident separates a missing token from a rejected one. Log the verified subject from `x-jwt-payload` so you can trace who presented a token that was rejected.
+    No token on `/api/*`: 403, because the AuthorizationPolicy requires a principal. An invalid token: 401, because RequestAuthentication rejects it. A valid token from the realm: not 401 or 403, because the policy lets it through and routing decides the rest. An expired token gets 401 through the same verification step. A token whose `iss` or `aud` is not configured also gets 401. The lesson: each failure mode has a distinct status, so an incident separates a missing token from a rejected one. Log the verified subject from `x-jwt-payload` so you can trace who presented a token that was rejected.
 
-   </details>
+    </details>
 
 ## Further reading
 

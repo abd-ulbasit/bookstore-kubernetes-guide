@@ -954,88 +954,88 @@ Checklist:
 exercise; the answer is the check.
 
 1. **Why is etcd disk fsync latency "the floor" for apiserver write latency?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Every mutating apiserver call ends in `etcdserver.Write` which calls Raft's
-   append-entry, which calls disk fsync on the leader plus quorum followers
-   before acknowledging. The apiserver cannot return success until that
-   round-trip completes. If fsync p99 is 30ms, no amount of apiserver tuning
-   brings write latency below 30ms; the floor is the disk. The fix is faster
-   storage (local NVMe), not bigger apiserver flags. This is why production
-   etcd runs on dedicated low-latency disks, not shared cloud storage.
+    Every mutating apiserver call ends in `etcdserver.Write` which calls Raft's
+    append-entry, which calls disk fsync on the leader plus quorum followers
+    before acknowledging. The apiserver cannot return success until that
+    round-trip completes. If fsync p99 is 30ms, no amount of apiserver tuning
+    brings write latency below 30ms; the floor is the disk. The fix is faster
+    storage (local NVMe), not bigger apiserver flags. This is why production
+    etcd runs on dedicated low-latency disks, not shared cloud storage.
 
-   </details>
+    </details>
 
 2. **A teammate writes `kubectl get pods --all-namespaces` from a script every
    10s. The cluster has 50,000 Pods. What is the impact on the control plane
    and what's the fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Each call reads the full 50k Pods (a large JSON response). The watch cache
-   serves it (not an etcd keyspace scan), and kubectl already pages it in
-   chunks of 500 (`--chunk-size`), but the apiserver still converts and
-   encodes every object every 10s, and APF charges each LIST seats in
-   proportion to the objects it returns. With many such clients, the
-   apiserver's RAM balloons, GC churns, and
-   `apiserver_request_duration_seconds` p99 spikes. Pagination (`limit` +
-   `continue`) only bounds each response; the fix is a watch with a
-   resourceVersion to receive only deltas. Better: use a SharedInformer /
-   client-go cache. Never pull a full snapshot in a loop. This anti-pattern
-   is the #1 cause of large-cluster apiserver pressure.
+    Each call reads the full 50k Pods (a large JSON response). The watch cache
+    serves it (not an etcd keyspace scan), and kubectl already pages it in
+    chunks of 500 (`--chunk-size`), but the apiserver still converts and
+    encodes every object every 10s, and APF charges each LIST seats in
+    proportion to the objects it returns. With many such clients, the
+    apiserver's RAM balloons, GC churns, and
+    `apiserver_request_duration_seconds` p99 spikes. Pagination (`limit` +
+    `continue`) only bounds each response; the fix is a watch with a
+    resourceVersion to receive only deltas. Better: use a SharedInformer /
+    client-go cache. Never pull a full snapshot in a loop. This anti-pattern
+    is the #1 cause of large-cluster apiserver pressure.
 
-   </details>
+    </details>
 
 3. **You bump `--max-requests-inflight=400` and
    `--max-mutating-requests-inflight=200`, but apiserver still tail-latency
    spikes. What did you miss?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   APF is the active limiter; the inflight flags set the total it divides.
-   Tuning the legacy flags higher just raises the ceiling; APF still
-   partitions traffic per priority level and queues. The real diagnostic is
-   `apiserver_flowcontrol_nominal_limit_seats` per level vs
-   `apiserver_flowcontrol_current_inqueue_requests` (see
-   [ch.03](03-api-priority-and-fairness.md)). Likely the bottleneck is a slow
-   admission webhook, a watch-cache miss path, audit logging, or etcd write
-   pressure. Always profile (`/debug/pprof`) before tuning concurrency.
+    APF is the active limiter; the inflight flags set the total it divides.
+    Tuning the legacy flags higher just raises the ceiling; APF still
+    partitions traffic per priority level and queues. The real diagnostic is
+    `apiserver_flowcontrol_nominal_limit_seats` per level vs
+    `apiserver_flowcontrol_current_inqueue_requests` (see
+    [ch.03](03-api-priority-and-fairness.md)). Likely the bottleneck is a slow
+    admission webhook, a watch-cache miss path, audit logging, or etcd write
+    pressure. Always profile (`/debug/pprof`) before tuning concurrency.
 
-   </details>
+    </details>
 
 4. **Hands-on: with `kube-burner` or `clusterloader2`, ramp up 1000 namespaces
    × 10 Deployments × 3 replicas. What do you watch on the control plane?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   `apiserver_request_duration_seconds` per verb (POST/PATCH for create, LIST
-   for the bootstrap, WATCH for the long-poll).
-   `etcd_disk_backend_commit_duration_seconds` and
-   `etcd_disk_wal_fsync_duration_seconds`.
-   `apiserver_flowcontrol_current_inqueue_requests` for APF queueing.
-   `apiserver_resource_objects` by resource: Pods will be 30k, Endpoints will
-   be 10k, ReplicaSets 10k. Scheduler
-   `scheduler_scheduling_attempt_duration_seconds`. Run two passes: once at
-   baseline, once with the change, and compare *percentiles*, not means. If
-   anything degrades 2x at the percentile, you've found your regression.
+    `apiserver_request_duration_seconds` per verb (POST/PATCH for create, LIST
+    for the bootstrap, WATCH for the long-poll).
+    `etcd_disk_backend_commit_duration_seconds` and
+    `etcd_disk_wal_fsync_duration_seconds`.
+    `apiserver_flowcontrol_current_inqueue_requests` for APF queueing.
+    `apiserver_resource_objects` by resource: Pods will be 30k, Endpoints will
+    be 10k, ReplicaSets 10k. Scheduler
+    `scheduler_scheduling_attempt_duration_seconds`. Run two passes: once at
+    baseline, once with the change, and compare *percentiles*, not means. If
+    anything degrades 2x at the percentile, you've found your regression.
 
-   </details>
+    </details>
 
 5. **A tenant's controller creates ConfigMaps in a loop, at 5 requests per
    second, inside its own APF level. What does APF stop, what does it leave
    open, and what closes the gap?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   APF stops the controller from taking more than its share of apiserver
-   concurrency, so other clients keep their seats. It does not limit the total.
-   Each ConfigMap it creates stays in etcd and counts toward the namespace's
-   object total, and every LIST of ConfigMaps in that namespace grows with it.
-   A `ResourceQuota` with `count/configmaps` caps the total in that namespace,
-   and later creates are refused. The upstream error reads `exceeded quota`,
-   which the lab run did not capture (section 3). No namespace's
-   quota counts Namespace objects, so who may create Namespaces is an RBAC
-   question. See
-   [08.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)
-   for the quota, and the threat table above for the controls.
+    APF stops the controller from taking more than its share of apiserver
+    concurrency, so other clients keep their seats. It does not limit the total.
+    Each ConfigMap it creates stays in etcd and counts toward the namespace's
+    object total, and every LIST of ConfigMaps in that namespace grows with it.
+    A `ResourceQuota` with `count/configmaps` caps the total in that namespace,
+    and later creates are refused. The upstream error reads `exceeded quota`,
+    which the lab run did not capture (section 3). No namespace's
+    quota counts Namespace objects, so who may create Namespaces is an RBAC
+    question. See
+    [08.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)
+    for the quota, and the threat table above for the controls.
 
-   </details>
+    </details>
 
 ## Further reading
 

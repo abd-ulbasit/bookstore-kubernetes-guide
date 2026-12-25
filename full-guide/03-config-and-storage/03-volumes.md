@@ -991,75 +991,75 @@ Checklist:
 
 1. **Why does `emptyDir` survive a container restart but not a Pod
    restart-as-a-new-Pod? What's the architectural distinction this enforces?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `emptyDir` lifetime is *the Pod*. A container crash and restart keeps the
-   same Pod and the same volume. Deleting the Pod, and creating a new one
-   possibly on another node, deletes the volume and creates a new empty one.
-   This enforces "Pods are disposable": anything that must survive a Pod's
-   life must live in a PV, which has an independent lifetime. Most "I lost my
-   data" bugs are an `emptyDir` where a PVC was needed ([step
-   4](#4-emptydir-survives-a-container-restart-not-a-pod)).
+    `emptyDir` lifetime is *the Pod*. A container crash and restart keeps the
+    same Pod and the same volume. Deleting the Pod, and creating a new one
+    possibly on another node, deletes the volume and creates a new empty one.
+    This enforces "Pods are disposable": anything that must survive a Pod's
+    life must live in a PV, which has an independent lifetime. Most "I lost my
+    data" bugs are an `emptyDir` where a PVC was needed ([step
+    4](#4-emptydir-survives-a-container-restart-not-a-pod)).
 
-   </details>
+    </details>
 
 2. **A teammate proposes `hostPath: /var/log/app` to share logs between Pods
    on the same node. Give three reasons it is the wrong tool and what to use
    instead. Then say why `readOnly: true` on the mount does not make it
    acceptable under `restricted`.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) It is node-bound: reschedule a Pod and its logs are on another node or
-   gone. (2) It is a security escape: the volume type reaches into the node,
-   and a writable mount can change it. `restricted` refuses the type, so
-   `readOnly` does not matter ([step 7](#refuse-hostpath)). (3) It is not
-   portable: the path has to exist, and mean the same thing, on every node.
-   Use a node-agent DaemonSet at a privileged level to read `/var/log` and
-   ship it, or have the app ship its logs to a collector. To share files
-   between containers of one Pod, use an `emptyDir`.
+    (1) It is node-bound: reschedule a Pod and its logs are on another node or
+    gone. (2) It is a security escape: the volume type reaches into the node,
+    and a writable mount can change it. `restricted` refuses the type, so
+    `readOnly` does not matter ([step 7](#refuse-hostpath)). (3) It is not
+    portable: the path has to exist, and mean the same thing, on every node.
+    Use a node-agent DaemonSet at a privileged level to read `/var/log` and
+    ship it, or have the app ship its logs to a collector. To share files
+    between containers of one Pod, use an `emptyDir`.
 
-   </details>
+    </details>
 
 3. **You set `emptyDir: { medium: Memory, sizeLimit: 100Mi }` on a Pod whose
    container has `resources.limits.memory: 128Mi`. The app writes 80Mi into
    the volume, then allocates 80Mi of heap. What happens?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `medium: Memory` is tmpfs, and its pages count against the container's
-   memory limit. The 80Mi file is under the 100Mi `sizeLimit`, so the size cap
-   does not stop it. 80Mi of tmpfs plus 80Mi of heap is 160Mi, over the 128Mi
-   limit, so the kernel OOM-kills the container. Lower the in-memory
-   `sizeLimit` or raise the memory limit to cover both ([How it
-   works](#how-it-works-under-the-hood)).
+    `medium: Memory` is tmpfs, and its pages count against the container's
+    memory limit. The 80Mi file is under the 100Mi `sizeLimit`, so the size cap
+    does not stop it. 80Mi of tmpfs plus 80Mi of heap is 160Mi, over the 128Mi
+    limit, so the kernel OOM-kills the container. Lower the in-memory
+    `sizeLimit` or raise the memory limit to cover both ([How it
+    works](#how-it-works-under-the-hood)).
 
-   </details>
+    </details>
 
 4. **A service reads the node's CPU count to size its worker pool. On a large
    node with a `500m` CPU limit, it starts far too many workers and is
    throttled. How does the downwardAPI help, and what has to change in the
    app?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A `resourceFieldRef` on `limits.cpu` reports the container's own limit in
-   whole cores, rounded up, so `500m` reads as `1`. The Pod only supplies the
-   value. The app must read the file or env var and size its pool from it.
-   Reading the node's count was the bug, and the file replaces it.
+    A `resourceFieldRef` on `limits.cpu` reports the container's own limit in
+    whole cores, rounded up, so `500m` reads as `1`. The Pod only supplies the
+    value. The app must read the file or env var and size its pool from it.
+    Reading the node's count was the bug, and the file replaces it.
 
-   </details>
+    </details>
 
 5. **A Secret volume has `defaultMode: 0400` and no `fsGroup`. The app runs as
    uid 65532 and gets `Permission denied`. Why, and what is the smallest
    change that fixes it without making the file world-readable?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The file is owned by root, uid 0. `0400` grants read to the owner only, and
-   uid 65532 is not the owner, so the kernel refuses the read. The smallest
-   fix is `fsGroup: 65532` with `defaultMode: 0440`. The kubelet makes the
-   group of the files `fsGroup`, and `0440` gives that group read access.
-   Other users still get nothing. [Step
-   6](#6-secret-volumes-tmpfs-defaultmode-and-fsgroup) shows both outputs.
+    The file is owned by root, uid 0. `0400` grants read to the owner only, and
+    uid 65532 is not the owner, so the kernel refuses the read. The smallest
+    fix is `fsGroup: 65532` with `defaultMode: 0440`. The kubelet makes the
+    group of the files `fsGroup`, and `0440` gives that group read access.
+    Other users still get nothing. [Step
+    6](#6-secret-volumes-tmpfs-defaultmode-and-fsgroup) shows both outputs.
 
-   </details>
+    </details>
 
 ## Further reading
 

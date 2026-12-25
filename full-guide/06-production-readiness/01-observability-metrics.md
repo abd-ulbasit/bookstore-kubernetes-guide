@@ -1848,109 +1848,109 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **`kubectl top pods` works and shows live CPU/memory. Does that mean Prometheus is also installed? Explain in one sentence.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. `kubectl top` is served by **metrics-server** via the `metrics.k8s.io` aggregated API, which is a separate lightweight add-on for *current* CPU/memory only (no history, no alerts, no PromQL). Prometheus is a separate monitoring TSDB; you can have either, both, or (in production) both, because they answer different questions. See the table in §Mental model.
+    No. `kubectl top` is served by **metrics-server** via the `metrics.k8s.io` aggregated API, which is a separate lightweight add-on for *current* CPU/memory only (no history, no alerts, no PromQL). Prometheus is a separate monitoring TSDB; you can have either, both, or (in production) both, because they answer different questions. See the table in §Mental model.
 
-   </details>
+    </details>
 
 2. **You write `up{job="catalog"} == 0` as an alerting rule and it never fires, even though you can `kubectl get pods` and see catalog pods crashing. Where would you look first?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `up` is the scrape result: if the *ServiceMonitor* doesn't select the pod's Service (label mismatch on `release:` or `app:`), Prometheus never tries to scrape it, so there's no `up{job="catalog"}` series at all (vs being 0). Check Prometheus UI → Status → Targets: if catalog isn't listed, it's a ServiceMonitor selector or `prometheus.spec.serviceMonitorSelector` mismatch. The trap is "no data" looks identical to "everything's healthy". Alert on **absence** with `absent(up{job="catalog"})`, not just `== 0`.
+    `up` is the scrape result: if the *ServiceMonitor* doesn't select the pod's Service (label mismatch on `release:` or `app:`), Prometheus never tries to scrape it, so there's no `up{job="catalog"}` series at all (vs being 0). Check Prometheus UI → Status → Targets: if catalog isn't listed, it's a ServiceMonitor selector or `prometheus.spec.serviceMonitorSelector` mismatch. The trap is "no data" looks identical to "everything's healthy". Alert on **absence** with `absent(up{job="catalog"})`, not just `== 0`.
 
-   </details>
+    </details>
 
 3. **Your `http_requests_total` series has labels `{handler, code, customer_id}`. After a week Prometheus is OOMing and queries are slow. What's the root cause and the fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `customer_id` is unbounded. Every customer creates a new time series, and Prometheus's memory cost is proportional to *active series count*, not request volume. This is **label cardinality explosion**, the #1 way to break a Prometheus. Fix: drop `customer_id` from the metric (it belongs in *logs* or *traces*, not metrics), keep labels to a small, fixed set of values (`handler`, `code`, `method`).
+    `customer_id` is unbounded. Every customer creates a new time series, and Prometheus's memory cost is proportional to *active series count*, not request volume. This is **label cardinality explosion**, the #1 way to break a Prometheus. Fix: drop `customer_id` from the metric (it belongs in *logs* or *traces*, not metrics), keep labels to a small, fixed set of values (`handler`, `code`, `method`).
 
-   </details>
+    </details>
 
 4. **Hands-on extension: break a histogram. Define an HPA that uses `http_request_duration_seconds` (a histogram) as a custom metric without first exposing `_bucket`, `_sum`, `_count`. Apply it. What does `kubectl describe hpa` show?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The HPA stays at `Unknown` for the metric value; `kubectl describe hpa` shows `FailedGetExternalMetric` / `unable to fetch metrics`. Histograms are aggregated via `histogram_quantile(0.95, sum by (le) (rate(..._bucket[5m])))`; you cannot point HPA at a raw histogram. Either expose a derived `_p95` gauge via a recording rule, or use the Prometheus Adapter to register the quantile as an external metric.
+    The HPA stays at `Unknown` for the metric value; `kubectl describe hpa` shows `FailedGetExternalMetric` / `unable to fetch metrics`. Histograms are aggregated via `histogram_quantile(0.95, sum by (le) (rate(..._bucket[5m])))`; you cannot point HPA at a raw histogram. Either expose a derived `_p95` gauge via a recording rule, or use the Prometheus Adapter to register the quantile as an external metric.
 
-   </details>
+    </details>
 
 5. **Why does the chapter insist that alerts be symptom-based (errors/latency/SLO) rather than CPU-based?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   High CPU is not a symptom of user pain: a pod can run at 90% CPU and serve perfect p95 latency; a pod at 10% CPU can be erroring every request. CPU alerts produce paging noise (false positives) *and* miss real failures (false negatives). Alert on **what users feel** (error rate, latency, throughput drop), the four golden signals / RED, and use CPU as a *diagnostic* once you're already paged on a symptom.
+    High CPU is not a symptom of user pain: a pod can run at 90% CPU and serve perfect p95 latency; a pod at 10% CPU can be erroring every request. CPU alerts produce paging noise (false positives) *and* miss real failures (false negatives). Alert on **what users feel** (error rate, latency, throughput drop), the four golden signals / RED, and use CPU as a *diagnostic* once you're already paged on a symptom.
 
-   </details>
+    </details>
 
 6. **A teammate wants an Ingress rule for `/api/books/metrics`, so the dashboard team can read catalog's metrics from outside the cluster. What do you tell them, and what do you check before approving it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Say no. `/metrics` has no authentication, and it reveals the Go version,
-   the route names and the traffic per route. The Bookstore's Ingress already
-   matches `/api/books/metrics`, because `/api/books` is a `Prefix` path, but
-   catalog answers 404 to it, both with the Middleware (`/books/metrics`) and
-   without it (`/api/books/metrics`). The teammate's request is therefore a
-   request to add a rewrite whose output is `/metrics`, and that is the change
-   to refuse. Give the dashboard team
-   Grafana, which has its own login, and keep the scrape inside the cluster.
-   Before approving any route or Middleware, work out what path catalog would
-   receive for `/api/books/metrics`, including `stripPrefix` Middlewares and
-   regex captures such as `(.*)`, and send that request to catalog to see the
-   status.
+    Say no. `/metrics` has no authentication, and it reveals the Go version,
+    the route names and the traffic per route. The Bookstore's Ingress already
+    matches `/api/books/metrics`, because `/api/books` is a `Prefix` path, but
+    catalog answers 404 to it, both with the Middleware (`/books/metrics`) and
+    without it (`/api/books/metrics`). The teammate's request is therefore a
+    request to add a rewrite whose output is `/metrics`, and that is the change
+    to refuse. Give the dashboard team
+    Grafana, which has its own login, and keep the scrape inside the cluster.
+    Before approving any route or Middleware, work out what path catalog would
+    receive for `/api/books/metrics`, including `stripPrefix` Middlewares and
+    regex captures such as `(.*)`, and send that request to catalog to see the
+    status.
 
-   </details>
+    </details>
 
 7. **node-exporter needs host networking and host paths. A teammate suggests
    labelling `monitoring` as `privileged` so the whole stack installs in one
    namespace. What is wrong with that, and what does the chart give you
    instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Pod Security labels work per namespace, and they select a level with
-   nothing in between ([05.02](../05-security/02-pod-security.md)). A
-   `privileged` `monitoring` would stop checking Prometheus, Alertmanager,
-   Grafana, the operator and kube-state-metrics, and any Pod created there
-   later, to give one DaemonSet what it needs. The chart's
-   `prometheus-node-exporter.namespaceOverride` puts that DaemonSet in a
-   namespace of its own, `node-exporter`. That namespace is labelled
-   `privileged`, registered with a reason and an expiry, and keeps audit and
-   warn at `restricted`, so the DaemonSet's warning stays visible. `monitoring`
-   stays `restricted`.
+    Pod Security labels work per namespace, and they select a level with
+    nothing in between ([05.02](../05-security/02-pod-security.md)). A
+    `privileged` `monitoring` would stop checking Prometheus, Alertmanager,
+    Grafana, the operator and kube-state-metrics, and any Pod created there
+    later, to give one DaemonSet what it needs. The chart's
+    `prometheus-node-exporter.namespaceOverride` puts that DaemonSet in a
+    namespace of its own, `node-exporter`. That namespace is labelled
+    `privileged`, registered with a reason and an expiry, and keeps audit and
+    warn at `restricted`, so the DaemonSet's warning stays visible. `monitoring`
+    stays `restricted`.
 
-   </details>
+    </details>
 
 8. **The scrape interval goes from 15 s to 60 s. Which of the four bills
    change, and which does not?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   AMP and GMP both fall, because a 60 s scrape sends a quarter of the
-   samples. Grafana Cloud falls through its DPM term: step 17f's billable
-   series goes from 122,000 to 30,500. Datadog does not move, because it
-   counts distinct custom metrics, and the scrape interval does not change how
-   many there are. The lab's figures are AMP $291 to $115, GMP $316 to $79,
-   Grafana $793 to $198, and Datadog $1525 at both intervals. They are list
-   prices read on 2026-12-21, not a quote, and the Grafana figures are upper
-   bounds because the flat $6.50 ignores its volume discounts.
+    AMP and GMP both fall, because a 60 s scrape sends a quarter of the
+    samples. Grafana Cloud falls through its DPM term: step 17f's billable
+    series goes from 122,000 to 30,500. Datadog does not move, because it
+    counts distinct custom metrics, and the scrape interval does not change how
+    many there are. The lab's figures are AMP $291 to $115, GMP $316 to $79,
+    Grafana $793 to $198, and Datadog $1525 at both intervals. They are list
+    prices read on 2026-12-21, not a quote, and the Grafana figures are upper
+    bounds because the flat $6.50 ignores its volume discounts.
 
-   </details>
+    </details>
 
 9. **A dashboard plots `samples_total`, and the line looks steady and
    healthy. Then the receiver rotates its password and Prometheus starts
    getting 401s. What is wrong with the dashboard, and what should you alert
    on?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The total counts send attempts. It keeps rising while every attempt fails
-   (step 17h: 72.4 sent per second, of which 72.4 failed). A steady line shows
-   only that Prometheus is still trying. Alert on `samples_failed_total`. A 401
-   is not retried, and the WAL does not cover it, so the failure shows up only
-   in the failed counter (an outage is different: it shows as lag and
-   `samples_retried_total`, so alert on the lag too) and in the gap in the receiver's data: 8 of 16
-   `up{job="catalog"}` samples never arrived. The password sits in a mounted
-   Secret, so a rotation reaches Prometheus only after the Secret is updated
-   there as well, and the kubelet then takes some time to pass it on.
+    The total counts send attempts. It keeps rising while every attempt fails
+    (step 17h: 72.4 sent per second, of which 72.4 failed). A steady line shows
+    only that Prometheus is still trying. Alert on `samples_failed_total`. A 401
+    is not retried, and the WAL does not cover it, so the failure shows up only
+    in the failed counter (an outage is different: it shows as lag and
+    `samples_retried_total`, so alert on the lag too) and in the gap in the receiver's data: 8 of 16
+    `up{job="catalog"}` samples never arrived. The password sits in a mounted
+    Secret, so a rotation reaches Prometheus only after the Secret is updated
+    there as well, and the kubelet then takes some time to pass it on.
 
-   </details>
+    </details>
 
 ## Further reading
 

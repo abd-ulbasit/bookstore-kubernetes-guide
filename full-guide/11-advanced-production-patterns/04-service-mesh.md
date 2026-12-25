@@ -1567,64 +1567,64 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **What does a service mesh give you that NetworkPolicy + JWT-in-app cannot?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Cryptographic workload identity (SPIFFE SVIDs) bound to the ServiceAccount, automatically rotated mTLS without app code changes, L7 traffic management (retries, timeouts, circuit breakers, outlier detection, request-ratio canary), golden-signal observability per service-to-service edge, and policy at the L7 level (HTTP path + method + header). NetworkPolicy is L3/L4 and can't see the JWT in the request; JWT-in-app is per-service work that doesn't compose with traffic management. The mesh adds these without per-service code.
+    Cryptographic workload identity (SPIFFE SVIDs) bound to the ServiceAccount, automatically rotated mTLS without app code changes, L7 traffic management (retries, timeouts, circuit breakers, outlier detection, request-ratio canary), golden-signal observability per service-to-service edge, and policy at the L7 level (HTTP path + method + header). NetworkPolicy is L3/L4 and can't see the JWT in the request; JWT-in-app is per-service work that doesn't compose with traffic management. The mesh adds these without per-service code.
 
-   </details>
+    </details>
 
 2. **You install Istio with automatic sidecar injection enabled on the `bookstore` namespace, but the namespace has PSA-restricted set. Pods fail to start with "init container istio-init not allowed." What's happening and what are your options?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The `istio-init` init container needs `NET_ADMIN` and `NET_RAW` capabilities to set up iptables for traffic redirection. PSA-restricted forbids these capabilities. Options: (a) switch to Istio CNI mode: the cluster-wide CNI plugin installs the iptables rules once per node so the init container is not needed; (b) switch to **Istio ambient mode**: no sidecar at all, ztunnel handles L4 mTLS at the node, optional waypoint Pods handle L7. Downgrading the tenant namespace to `baseline` does not help, because baseline refuses `NET_ADMIN` as well. The only namespace that may run the node agents is a privileged control-plane namespace such as `istio-system`, never a tenant namespace. Ambient is the cleanest answer because it removes the sidecar-vs-PSA tension for the app Pods entirely.
+    The `istio-init` init container needs `NET_ADMIN` and `NET_RAW` capabilities to set up iptables for traffic redirection. PSA-restricted forbids these capabilities. Options: (a) switch to Istio CNI mode: the cluster-wide CNI plugin installs the iptables rules once per node so the init container is not needed; (b) switch to **Istio ambient mode**: no sidecar at all, ztunnel handles L4 mTLS at the node, optional waypoint Pods handle L7. Downgrading the tenant namespace to `baseline` does not help, because baseline refuses `NET_ADMIN` as well. The only namespace that may run the node agents is a privileged control-plane namespace such as `istio-system`, never a tenant namespace. Ambient is the cleanest answer because it removes the sidecar-vs-PSA tension for the app Pods entirely.
 
-   </details>
+    </details>
 
 3. **Compare mesh request-ratio canary against Argo Rollouts replica-ratio canary. When is each the right tool?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Mesh canary (VirtualService traffic weights, Istio `DestinationRule` subsets) splits *requests*; you can run 5% traffic to v2 with the same Pod count as v1. It is the right tool when traffic shaping is the variable (sticky session by header, geographic routing, header-based routing). Argo Rollouts replica-ratio splits by Pod count: 19 v1 Pods + 1 v2 Pod gives ~5% traffic on a round-robin Service. Replica-ratio is the right tool when you want concrete resource-level rollback (k8s native), simpler ops without a mesh, or when you want HPA to interact cleanly with the canary. In a mesh-using shop, the two compose: Rollouts uses VirtualService analytics templates to gate progression on SLO. See [Part 07 ch.05](../07-delivery/05-progressive-delivery.md).
+    Mesh canary (VirtualService traffic weights, Istio `DestinationRule` subsets) splits *requests*; you can run 5% traffic to v2 with the same Pod count as v1. It is the right tool when traffic shaping is the variable (sticky session by header, geographic routing, header-based routing). Argo Rollouts replica-ratio splits by Pod count: 19 v1 Pods + 1 v2 Pod gives ~5% traffic on a round-robin Service. Replica-ratio is the right tool when you want concrete resource-level rollback (k8s native), simpler ops without a mesh, or when you want HPA to interact cleanly with the canary. In a mesh-using shop, the two compose: Rollouts uses VirtualService analytics templates to gate progression on SLO. See [Part 07 ch.05](../07-delivery/05-progressive-delivery.md).
 
-   </details>
+    </details>
 
 4. **`storefront → catalog` calls are intermittently returning 503 after meshing. `kubectl get peerauthentication` shows `STRICT` mTLS. What three failure modes do you check?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) Is `catalog` actually meshed? If a Pod is unmeshed (no sidecar, no ztunnel waypoint), STRICT mTLS in the destination namespace will reject plain-text traffic from it. (2) Are there pre-existing direct connections (long-lived gRPC streams) that pre-date the policy and aren't using mTLS? Cycle the Pods. (3) Is the destination's port not declared in the Service (mesh needs the Service port to route)? Run `istioctl analyze`. The most common cause is (1): a workload Pod in a different namespace without sidecar injection enabled.
+    (1) Is `catalog` actually meshed? If a Pod is unmeshed (no sidecar, no ztunnel waypoint), STRICT mTLS in the destination namespace will reject plain-text traffic from it. (2) Are there pre-existing direct connections (long-lived gRPC streams) that pre-date the policy and aren't using mTLS? Cycle the Pods. (3) Is the destination's port not declared in the Service (mesh needs the Service port to route)? Run `istioctl analyze`. The most common cause is (1): a workload Pod in a different namespace without sidecar injection enabled.
 
-   </details>
+    </details>
 
 5. **A teammate adds `labels: {app: storefront}` to a Pod in another namespace and expects the catalog waypoint to let it read `/books`. Using the authorization policy in step 3b, why does the request still fail, and what would have to change for a Pod to be allowed?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The policy names principals, which are SPIFFE identities derived from a ServiceAccount (`cluster.local/ns/bookstore/sa/storefront-sa`), not labels. A Pod that copies the label has a different ServiceAccount and therefore a different identity, and it is outside the `bookstore` namespace besides. The ALLOW policy with no rules denies it by default, and the single allow matches only the storefront principal. To allow the Pod, its identity would have to be added as a principal, which is a deliberate review decision. The control also depends on who may create Pods: anyone who can create Pods in a namespace can run one as any ServiceAccount there, so restrict Pod creation as well. Istio's [AuthorizationPolicy reference](https://istio.io/latest/docs/reference/config/security/authorization-policy/) describes the principal format and the default.
+    The policy names principals, which are SPIFFE identities derived from a ServiceAccount (`cluster.local/ns/bookstore/sa/storefront-sa`), not labels. A Pod that copies the label has a different ServiceAccount and therefore a different identity, and it is outside the `bookstore` namespace besides. The ALLOW policy with no rules denies it by default, and the single allow matches only the storefront principal. To allow the Pod, its identity would have to be added as a principal, which is a deliberate review decision. The control also depends on who may create Pods: anyone who can create Pods in a namespace can run one as any ServiceAccount there, so restrict Pod creation as well. Istio's [AuthorizationPolicy reference](https://istio.io/latest/docs/reference/config/security/authorization-policy/) describes the principal format and the default.
 
-   </details>
+    </details>
 
 6. **Where is the SVID of a workload in ambient mode, and how do you read it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   In the ztunnel on the node where the Pod runs, not in the app Pod. There is
-   one Leaf per ServiceAccount. List them with
-   `istioctl ztunnel-config certificates <ztunnel-pod>.istio-system`, and add
-   `-o json` to get the PEM. The `pem` field is base64 of the PEM text, so
-   decode it with `base64 -d` before openssl reads it. The identity is in the
-   URI SAN, in the form `spiffe://<trust domain>/ns/<ns>/sa/<sa>`.
+    In the ztunnel on the node where the Pod runs, not in the app Pod. There is
+    one Leaf per ServiceAccount. List them with
+    `istioctl ztunnel-config certificates <ztunnel-pod>.istio-system`, and add
+    `-o json` to get the PEM. The `pem` field is base64 of the PEM text, so
+    decode it with `base64 -d` before openssl reads it. The identity is in the
+    URI SAN, in the form `spiffe://<trust domain>/ns/<ns>/sa/<sa>`.
 
-   </details>
+    </details>
 
 7. **A certificate shows an empty subject and a URI SAN. Is it broken? What
    does the 24 h window buy you?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. The SPIFFE X.509-SVID specification does not require a subject and
-   requires the URI SAN to be critical when the subject is omitted, so the
-   identity belongs in the SAN. A short window limits how long a copied key is
-   useful. ztunnel renews the certificate as it approaches expiry (cited:
-   Istio's ambient data-plane page). The lab read a 24 h 2 min certificate and
-   did not wait for a renewal.
+    No. The SPIFFE X.509-SVID specification does not require a subject and
+    requires the URI SAN to be critical when the subject is omitted, so the
+    identity belongs in the SAN. A short window limits how long a copied key is
+    useful. ztunnel renews the certificate as it approaches expiry (cited:
+    Istio's ambient data-plane page). The lab read a 24 h 2 min certificate and
+    did not wait for a renewal.
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -2522,138 +2522,138 @@ Do one change per step, in this order:
 
 1. **Why does the planner read Pods and PVCs without the cache before it
    removes a member?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The informer cache can lag the API server. A removal decided on a stale
-   view can pick a member that has already gone, or miss one that has just
-   failed. A live read asks the API server what is true now, and the cost
-   of one extra read is small next to removing the wrong member. The rule
-   is that the cache is fine for reconcile, and a decision that removes
-   data or a member gets a live check.
+    The informer cache can lag the API server. A removal decided on a stale
+    view can pick a member that has already gone, or miss one that has just
+    failed. A live read asks the API server what is true now, and the cost
+    of one extra read is small next to removing the wrong member. The rule
+    is that the cache is fine for reconcile, and a decision that removes
+    data or a member gets a live check.
 
-   </details>
+    </details>
 
 2. **Five members, two not answering, and a request for three replicas.
    What happens, which numbers decide it, and what changes when the two
    answer?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The operator refuses and takes no step. Step 10 is this case. Five
-   members run, and `etcd-1` and `etcd-2` do not answer. The operator would
-   remove `etcd-4`, the highest-numbered member that is not the leader. That
-   leaves four members with two healthy, and quorum for four is three. The
-   status says `Blocked=True` with reason `ScaleDownUnsafe`, and `Available`
-   stays True, because three of five answer and quorum is three. When the
-   two members answer again, removing `etcd-4` leaves four healthy members
-   of four, and the same request goes through (step 10b).
-   `TestPlanScaleDownRefusalWhenQuorumWouldBreak` checks the refusal without
-   a cluster.
+    The operator refuses and takes no step. Step 10 is this case. Five
+    members run, and `etcd-1` and `etcd-2` do not answer. The operator would
+    remove `etcd-4`, the highest-numbered member that is not the leader. That
+    leaves four members with two healthy, and quorum for four is three. The
+    status says `Blocked=True` with reason `ScaleDownUnsafe`, and `Available`
+    stays True, because three of five answer and quorum is three. When the
+    two members answer again, removing `etcd-4` leaves four healthy members
+    of four, and the same request goes through (step 10b).
+    `TestPlanScaleDownRefusalWhenQuorumWouldBreak` checks the refusal without
+    a cluster.
 
-   </details>
+    </details>
 
 3. **The operator dies after `member add` and before its Pod exists. What
    does the next pass see, what does it do, and what would break if the
    step lived only in memory?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   etcd's member list shows the new member with a peer URL and no name,
-   because it has not started. The next pass finds that member by its peer
-   URL, creates the Pod for it, waits until it is in sync, and promotes it.
-   The step is recorded in the cluster, not in the process, so a new
-   operator carries on from the same place. Step 15 is this case. If the
-   step lived in memory, the restarted operator would not know that a learner
-   exists. It would try to add another member while the learner sat in the
-   list, and etcd allows one learner at a time ("too many learner members
-   in cluster"). The learner would never get a Pod and never be promoted.
+    etcd's member list shows the new member with a peer URL and no name,
+    because it has not started. The next pass finds that member by its peer
+    URL, creates the Pod for it, waits until it is in sync, and promotes it.
+    The step is recorded in the cluster, not in the process, so a new
+    operator carries on from the same place. Step 15 is this case. If the
+    step lived in memory, the restarted operator would not know that a learner
+    exists. It would try to add another member while the learner sat in the
+    list, and etcd allows one learner at a time ("too many learner members
+    in cluster"). The learner would never get a Pod and never be promoted.
 
-   </details>
+    </details>
 
 4. **Why does a replacement get a new name and a new volume, and what does
    etcd do with a removed member's old data directory?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A removed member is gone from the cluster's membership, so its old data
-   directory cannot rejoin it. The replacement gets a new name and a new
-   volume, a new PersistentVolumeClaim, so no old data is handed over. The
-   old data directory is not reused under the new identity. If it is
-   started and connected to the cluster,
-   etcd exits with "this member has been permanently removed from the
-   cluster. Exiting." (see the
-   etcd runtime configuration guide in Further reading).
+    A removed member is gone from the cluster's membership, so its old data
+    directory cannot rejoin it. The replacement gets a new name and a new
+    volume, a new PersistentVolumeClaim, so no old data is handed over. The
+    old data directory is not reused under the new identity. If it is
+    started and connected to the cluster,
+    etcd exits with "this member has been permanently removed from the
+    cluster. Exiting." (see the
+    etcd runtime configuration guide in Further reading).
 
-   </details>
+    </details>
 
 5. **A PodDisruptionBudget with `minAvailable: 2` covers three members.
    Which of these does it stop: a drain, `kubectl delete pod` on two
    members, a node failure, or the operator's own image patch? What
    protects against the rest?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A drain is stopped. Its evictions go through the Eviction API, which
-   the budget gates, so a drain that would leave one member is held.
-   `kubectl delete pod` on two members is not stopped: deleting Pods
-   bypasses the budget (step 12). A node failure is involuntary, so a budget
-   cannot prevent it, though it counts against the budget. The operator's
-   own image patch is an update to the Pod and not an eviction, so no budget
-   check runs for it either. What protects against the rest is the
-   operator's own quorum arithmetic, health gate and settle time, applied
-   before each step, and a cluster with enough members to lose one. After
-   the two direct deletes in step 12, the operator put both Pods back on
-   their volumes.
+    A drain is stopped. Its evictions go through the Eviction API, which
+    the budget gates, so a drain that would leave one member is held.
+    `kubectl delete pod` on two members is not stopped: deleting Pods
+    bypasses the budget (step 12). A node failure is involuntary, so a budget
+    cannot prevent it, though it counts against the budget. The operator's
+    own image patch is an update to the Pod and not an eviction, so no budget
+    check runs for it either. What protects against the rest is the
+    operator's own quorum arithmetic, health gate and settle time, applied
+    before each step, and a cluster with enough members to lose one. After
+    the two direct deletes in step 12, the operator put both Pods back on
+    their volumes.
 
-   </details>
+    </details>
 
 6. **SECURITY: the lab starts members with
    `--peer-skip-client-san-verification` and one shared certificate. What is
    given up, what showed that a Pod holding only the CA is still refused, and
    what changes in production?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The flag skips the check that a peer's certificate names the peer it claims
-   to be. With one shared certificate, every member has the same identity, so
-   one stolen key passes as any member. The lab showed that a Pod in the
-   namespace holding the CA, but no client certificate, is refused by the
-   members (step 8b), so the CA alone is not a credential. In production each
-   member gets its own certificate with the names it answers to, the skip flag
-   is off, and the certificates are short-lived and rotated. The Pod that runs
-   next to the cluster is held to the baseline in
-   [01.01](../01-core-workloads/01-pods.md#baseline).
+    The flag skips the check that a peer's certificate names the peer it claims
+    to be. With one shared certificate, every member has the same identity, so
+    one stolen key passes as any member. The lab showed that a Pod in the
+    namespace holding the CA, but no client certificate, is refused by the
+    members (step 8b), so the CA alone is not a credential. In production each
+    member gets its own certificate with the names it answers to, the skip flag
+    is off, and the certificates are short-lived and rotated. The Pod that runs
+    next to the cluster is held to the baseline in
+    [01.01](../01-core-workloads/01-pods.md#baseline).
 
-   </details>
+    </details>
 
 7. **SECURITY: which Kubernetes permissions does the operator have, which
    does it lack on purpose, and how do you check each?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It can delete Pods in its own namespace, because it replaces members. It
-   cannot read Secrets in that namespace, and it cannot create Pods in
-   `kube-system`. Check each with `kubectl auth can-i` and `--as` set to the
-   ServiceAccount, as in step 7 and in the Quick Reference's least privilege
-   check. A `no` is the answer you want for a permission the operator does not
-   need. If a new feature needs a permission, add it to the Role with a
-   reason, and run the check again to see that nothing else changed.
+    It can delete Pods in its own namespace, because it replaces members. It
+    cannot read Secrets in that namespace, and it cannot create Pods in
+    `kube-system`. Check each with `kubectl auth can-i` and `--as` set to the
+    ServiceAccount, as in step 7 and in the Quick Reference's least privilege
+    check. A `no` is the answer you want for a permission the operator does not
+    need. If a new feature needs a permission, add it to the Role with a
+    reason, and run the check again to see that nothing else changed.
 
-   </details>
+    </details>
 
 8. **Why one minor at a time and the leader last? What does the snapshot
    taken before the upgrade buy once every member runs 3.7?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   etcd supports upgrading one minor version at a time, so a jump from 3.6
-   to 3.8 is refused (step 13). The leader goes last. In the lab the
-   operator moved leadership once, to a member that already ran 3.7.0, and
-   the old leader restarted only after that. The reason is reasoning, not
-   something the lab measured. Restarting the leader forces an election, and
-   writes wait for a new leader. Moving leadership first makes it a deliberate
-   transfer to an upgraded member, and the old leader restarts as a follower.
-   Upgrading the leader early can also land leadership on a member that has
-   not been upgraded yet.
-   Once every member runs 3.7, a binary rollback to 3.6 is no longer
-   possible. After that, only the snapshot or the 3.7 to 3.6 downgrade
-   guide gets the data back. Take the snapshot before the first member
-   changes, and check it with `etcdutl snapshot status`.
+    etcd supports upgrading one minor version at a time, so a jump from 3.6
+    to 3.8 is refused (step 13). The leader goes last. In the lab the
+    operator moved leadership once, to a member that already ran 3.7.0, and
+    the old leader restarted only after that. The reason is reasoning, not
+    something the lab measured. Restarting the leader forces an election, and
+    writes wait for a new leader. Moving leadership first makes it a deliberate
+    transfer to an upgraded member, and the old leader restarts as a follower.
+    Upgrading the leader early can also land leadership on a member that has
+    not been upgraded yet.
+    Once every member runs 3.7, a binary rollback to 3.6 is no longer
+    possible. After that, only the snapshot or the 3.7 to 3.6 downgrade
+    guide gets the data back. Take the snapshot before the first member
+    changes, and check it with `etcdutl snapshot status`.
 
-   </details>
+    </details>
 
 ## Further reading
 

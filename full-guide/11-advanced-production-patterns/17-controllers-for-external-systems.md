@@ -2960,7 +2960,7 @@ Checklist before a CloudBucket controller runs against a real account:
 **1. The controller is killed after the create and before the status write.
 Why does the tag lookup on the restart not prevent a duplicate, and what does?**
 
-<details><summary>Show answer</summary>
+<details markdown="1"><summary>Show answer</summary>
 
 The lookup is a read, and reads lag. In step 11 the read lag was 20 seconds,
 so a list by tag about a second after the create could not see the bucket. The
@@ -2992,7 +2992,7 @@ first create was visible.
 **2. What changes on a recreate, and why does the key include an
 incarnation?**
 
-<details><summary>Show answer</summary>
+<details markdown="1"><summary>Show answer</summary>
 
 With `onExternalDelete: Recreate`, the controller clears the ID and bumps the
 incarnation, so the next create sends a different key. Without that, the key
@@ -3015,7 +3015,7 @@ made a new bucket, not a replay.
 **3. A read returns 404 for a bucket the controller created two seconds ago.
 Is it a delete, and which fields decide?**
 
-<details><summary>Show answer</summary>
+<details markdown="1"><summary>Show answer</summary>
 
 Probably lag, and the controller decides with two fields in status: `observed`
 and `acceptedAt`. While no read has returned the bucket and the create was
@@ -3040,7 +3040,7 @@ API's worst lag.
 **4. The backoff run finished no sooner than the naive loop. Why would you still
 choose it?**
 
-<details><summary>Show answer</summary>
+<details markdown="1"><summary>Show answer</summary>
 
 Step 13 ran twelve buckets against an API that allowed 4 requests a second.
 With the backoff on, all twelve were Ready after 16 seconds:
@@ -3071,7 +3071,7 @@ takes it from them.
 **5. Security: who can make the controller adopt a bucket, and what stops a
 tenant from claiming another tenant's bucket?**
 
-<details><summary>Show answer</summary>
+<details markdown="1"><summary>Show answer</summary>
 
 `adoptExisting: true` in the spec asks for adoption (step 10), and it is off
 by default. Anyone who can create or edit a CloudBucket in a namespace can set
@@ -3092,7 +3092,7 @@ for how real projects behave.
 **6. Security: the controller cannot `get secrets` or `delete cloudbuckets`.
 How does it still read its API token and finish a deletion?**
 
-<details><summary>Show answer</summary>
+<details markdown="1"><summary>Show answer</summary>
 
 The token is a Secret mounted as a read-only volume, so the kubelet delivers
 it and the controller reads the file on every call. It never asks the API
@@ -3113,7 +3113,7 @@ patch cloudbuckets           yes
 **7. You orphan a bucket, then adopt it from a new CloudBucket. What makes the
 adoption work, and what is trusted?**
 
-<details><summary>Show answer</summary>
+<details markdown="1"><summary>Show answer</summary>
 
 Step 17 deletes a CloudBucket with `deletionPolicy: Orphan`. The cloud bucket
 stays, with its owner tag:

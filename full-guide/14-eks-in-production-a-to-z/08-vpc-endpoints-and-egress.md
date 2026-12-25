@@ -862,39 +862,39 @@ are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why is the S3 gateway endpoint "always-enable" while interface endpoints are conditional?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The S3 gateway endpoint is **free**: no hourly fee, no per-GB processing fee, just a route-table entry that diverts S3 traffic off NAT. There's no downside. Interface endpoints cost $0.01/hr per AZ + $0.01/GB processed; at 3 AZs that's ~$22/month standing per endpoint, and each one breaks even only once it moves about 625 GB/month off NAT in a 3-AZ cluster. Below that, its standing fee exceeds its data savings.
+    The S3 gateway endpoint is **free**: no hourly fee, no per-GB processing fee, just a route-table entry that diverts S3 traffic off NAT. There's no downside. Interface endpoints cost $0.01/hr per AZ + $0.01/GB processed; at 3 AZs that's ~$22/month standing per endpoint, and each one breaks even only once it moves about 625 GB/month off NAT in a 3-AZ cluster. Below that, its standing fee exceeds its data savings.
 
-   </details>
+    </details>
 
 2. **Your AWS bill shows a $200/month NAT data-processing line, and the cluster has been "idle." Where's the data going and how do you find out?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   "Idle" clusters still ship CloudWatch logs, pull ECR image updates, hit STS for IRSA token refreshes, and watch the EC2 API (Karpenter). Enable VPC Flow Logs for 24 hours, query the top destinations: most likely you'll see ECR endpoints (image pulls), CloudWatch endpoints (log shipping), STS (every Pod's IRSA refresh). The fix is enabling the interface endpoints for those services; that traffic now uses the endpoint instead of NAT, dropping the per-GB processing fee from $0.045 (NAT) to $0.01 (endpoint).
+    "Idle" clusters still ship CloudWatch logs, pull ECR image updates, hit STS for IRSA token refreshes, and watch the EC2 API (Karpenter). Enable VPC Flow Logs for 24 hours, query the top destinations: most likely you'll see ECR endpoints (image pulls), CloudWatch endpoints (log shipping), STS (every Pod's IRSA refresh). The fix is enabling the interface endpoints for those services; that traffic now uses the endpoint instead of NAT, dropping the per-GB processing fee from $0.045 (NAT) to $0.01 (endpoint).
 
-   </details>
+    </details>
 
 3. **A team enables 7 interface endpoints in a single-AZ dev cluster and the AWS bill goes UP by $50/month. What happened and what's the lesson?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Each interface endpoint costs ~$7.30/month per AZ in standing fees; 7 × 1 AZ = $51/month standing. In a single-AZ cluster with low NAT data volume, the dev cluster doesn't shift enough GB through the endpoints to recover the standing cost; the data-savings line is small, the standing-fee line is large, net cost up. The lesson: enable interface endpoints **after** measuring NAT volume (the break-even is about 208 GB/month per endpoint in one AZ, and about 625 GB/month in three); for dev clusters with low traffic, the free S3 gateway endpoint alone is the right answer.
+    Each interface endpoint costs ~$7.30/month per AZ in standing fees; 7 × 1 AZ = $51/month standing. In a single-AZ cluster with low NAT data volume, the dev cluster doesn't shift enough GB through the endpoints to recover the standing cost; the data-savings line is small, the standing-fee line is large, net cost up. The lesson: enable interface endpoints **after** measuring NAT volume (the break-even is about 208 GB/month per endpoint in one AZ, and about 625 GB/month in three); for dev clusters with low traffic, the free S3 gateway endpoint alone is the right answer.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: turn on VPC Flow Logs at the subnet level, let the cluster run for 24 hours, then query Athena: which destination prefix consumed the most bytes through NAT?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Expect the S3 line to lead after a deploy that re-pulls images. ECR stores image layers in S3 and the client downloads them from S3, so most pulled bytes go through the free S3 gateway endpoint ([ECR endpoint docs](https://docs.aws.amazon.com/AmazonECR/latest/userguide/vpc-endpoints.html)). CloudWatch Logs (`logs.<region>.amazonaws.com`) comes next, and STS is high count, low byte volume. The ECR-API and ECR-DKR interface endpoints carry only API and manifest calls, so their savings are small. Your own measurement decides which interface endpoints to enable.
+    Expect the S3 line to lead after a deploy that re-pulls images. ECR stores image layers in S3 and the client downloads them from S3, so most pulled bytes go through the free S3 gateway endpoint ([ECR endpoint docs](https://docs.aws.amazon.com/AmazonECR/latest/userguide/vpc-endpoints.html)). CloudWatch Logs (`logs.<region>.amazonaws.com`) comes next, and STS is high count, low byte volume. The ECR-API and ECR-DKR interface endpoints carry only API and manifest calls, so their savings are small. Your own measurement decides which interface endpoints to enable.
 
-   </details>
+    </details>
 
 5. **A Pod with a permissive IAM role starts copying data to a bucket in an attacker's account. The S3 endpoint policy is in place. Does it stop the copy, and does it stop the same bytes going to an internet host over NAT?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The endpoint policy stops the S3 copy. The request goes through the endpoint, and the policy allows only buckets in your account and the ECR layer bucket. It does not stop the same bytes sent over HTTPS to an internet host, because that traffic takes the NAT path and never reaches the endpoint policy. Stop that path with network ACLs on the subnets, an egress firewall or a proxy, and with Pod-level egress rules ([02.06](../02-networking/06-network-policies.md)). A NAT gateway cannot take security groups.
+    The endpoint policy stops the S3 copy. The request goes through the endpoint, and the policy allows only buckets in your account and the ECR layer bucket. It does not stop the same bytes sent over HTTPS to an internet host, because that traffic takes the NAT path and never reaches the endpoint policy. Stop that path with network ACLs on the subnets, an egress firewall or a proxy, and with Pod-level egress rules ([02.06](../02-networking/06-network-policies.md)). A NAT gateway cannot take security groups.
 
-   </details>
+    </details>
 
 ## Further reading
 

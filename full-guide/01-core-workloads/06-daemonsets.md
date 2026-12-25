@@ -678,46 +678,46 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why does a DaemonSet have no `replicas` field, and what would go wrong if you used a Deployment with `replicas: <number of nodes>` for a log-shipping agent?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A DaemonSet's count is derived from the node list. Adding a node schedules a Pod there, and removing a node removes its Pod. A Deployment with `replicas=N` does not track the node count. The scheduler may stack several Pods on one node and none on another, which leaves logs missing. When the cluster scales, the Deployment does not react, and the DaemonSet does (see the mental model and the section on the controller).
+    A DaemonSet's count is derived from the node list. Adding a node schedules a Pod there, and removing a node removes its Pod. A Deployment with `replicas=N` does not track the node count. The scheduler may stack several Pods on one node and none on another, which leaves logs missing. When the cluster scales, the Deployment does not react, and the DaemonSet does (see the mental model and the section on the controller).
 
-   </details>
+    </details>
 
 2. **You deploy a security agent as a DaemonSet, but `kubectl get ds` shows DESIRED=2 while the cluster has 3 nodes. Where do you look, and what is the fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A node has a taint the DaemonSet's tolerations do not cover. `kubectl describe node <missing-node>` shows its taints. Add a toleration for that taint, scoped to its key and effect. `operator: Exists` with no key reaches every taint, which is broader than the agent needs. Tolerate only what the agent must reach.
+    A node has a taint the DaemonSet's tolerations do not cover. `kubectl describe node <missing-node>` shows its taints. Add a toleration for that taint, scoped to its key and effect. `operator: Exists` with no key reaches every taint, which is broader than the agent needs. Tolerate only what the agent must reach.
 
-   </details>
+    </details>
 
 3. **A teammate proposes a `RollingUpdate` with `maxUnavailable: 100%` "so updates finish fast". Why is this dangerous for a CNI or logging DaemonSet, and what is a safer default?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   These agents often run load-bearing node infrastructure. The CNI provides Pod networking, and the logging agent is your observability. Rolling every node's agent at once can take down networking, or blind observability fleet-wide, if the new version is broken. `maxUnavailable: 1` stops any breakage at one node, so you find out before the whole fleet is affected (see the production notes).
+    These agents often run load-bearing node infrastructure. The CNI provides Pod networking, and the logging agent is your observability. Rolling every node's agent at once can take down networking, or blind observability fleet-wide, if the new version is broken. `maxUnavailable: 1` stops any breakage at one node, so you find out before the whole fleet is affected (see the production notes).
 
-   </details>
+    </details>
 
 4. **What is the difference between "run on every node" (DaemonSet) and "exactly one in the cluster" (leader-elected controller)? When would each be wrong for the other's job?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A DaemonSet runs one Pod per node, so N copies run in parallel. That is wrong for a cluster singleton, because N controllers reconciling the same state will fight. A leader-elected Deployment runs N replicas, but only the leader acts. That is wrong for a node agent, because each node needs an agent of its own. A log shipper running on the leader does nothing for the other nodes' logs.
+    A DaemonSet runs one Pod per node, so N copies run in parallel. That is wrong for a cluster singleton, because N controllers reconciling the same state will fight. A leader-elected Deployment runs N replicas, but only the leader acts. That is wrong for a node agent, because each node needs an agent of its own. A log shipper running on the leader does nothing for the other nodes' logs.
 
-   </details>
+    </details>
 
 5. **The log agent could run as UID 0 and read the logs without any group trick. Why does it keep `runAsNonRoot: true` and `supplementalGroups: [0]` instead? What does group 0 still allow?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `runAsNonRoot` is part of the baseline, and the kubelet refuses to start a container that runs as UID 0 under it. Group 0 gives read access to the root-owned log files without UID 0, so the agent stays non-root. Group 0 still reads any group-readable root file inside the mount, so the mount must stay narrow: one directory, read-only. Running as UID 0 would also need an exception to `runAsNonRoot`, which this agent does not need.
+    `runAsNonRoot` is part of the baseline, and the kubelet refuses to start a container that runs as UID 0 under it. Group 0 gives read access to the root-owned log files without UID 0, so the agent stays non-root. Group 0 still reads any group-readable root file inside the mount, so the mount must stay narrow: one directory, read-only. Running as UID 0 would also need an exception to `runAsNonRoot`, which this agent does not need.
 
-   </details>
+    </details>
 
 6. **On a multi-node kind cluster, `kubectl cordon` one node, then run `kubectl drain` on it without flags. What happens to its DaemonSet Pods, and what changes with `--ignore-daemonsets`?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   `drain` stops with an error while DaemonSet Pods are on the node, unless you pass `--ignore-daemonsets`. The flag defaults to false, as `kubectl drain --help` shows. With the flag, `drain` evicts the other Pods and leaves the DaemonSet Pods running. The toleration the controller adds for `node.kubernetes.io/unschedulable` keeps the agent Pod on the node. Deleting one of those Pods by hand makes the controller recreate it. Removing the node from the selector, or deleting the Node object, is what removes the agent.
+    `drain` stops with an error while DaemonSet Pods are on the node, unless you pass `--ignore-daemonsets`. The flag defaults to false, as `kubectl drain --help` shows. With the flag, `drain` evicts the other Pods and leaves the DaemonSet Pods running. The toleration the controller adds for `node.kubernetes.io/unschedulable` keeps the agent Pod on the node. Deleting one of those Pods by hand makes the controller recreate it. Removing the node from the selector, or deleting the Node object, is what removes the agent.
 
-   </details>
+    </details>
 
 ## Further reading
 

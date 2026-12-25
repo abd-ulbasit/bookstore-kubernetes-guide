@@ -987,67 +987,67 @@ Setup checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why does the `catalog` manifest use `imagePullPolicy: IfNotPresent` for local kind use, and what would go wrong with `Always`?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `bookstore/catalog:dev` only exists in your laptop's Docker engine and `kind load` copies it into the node container's containerd image store. With `Always`, the kubelet would contact a registry every time, but there is none for `bookstore/catalog:dev`, so it fails `ImagePullBackOff`. `IfNotPresent` makes the kubelet use the loaded local copy and skip the registry round-trip (see §Hands-on step 7, and §How it works under the hood, `kind load`).
+    `bookstore/catalog:dev` only exists in your laptop's Docker engine and `kind load` copies it into the node container's containerd image store. With `Always`, the kubelet would contact a registry every time, but there is none for `bookstore/catalog:dev`, so it fails `ImagePullBackOff`. `IfNotPresent` makes the kubelet use the loaded local copy and skip the registry round-trip (see §Hands-on step 7, and §How it works under the hood, `kind load`).
 
-   </details>
+    </details>
 
 2. **A teammate runs `kubectl apply` and accidentally targets the production cluster instead of dev. What single shell-level habit could have prevented this, and what's the deeper architectural reason a stronger mechanism (GitOps) is preferable?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Always confirm `kubectl config current-context` before any mutating command, or use a shell prompt segment / kubectx to make context visible. The deeper fix is GitOps: changes go through a reviewed pull request, and an Argo CD/Flux controller running *in* the target cluster reconciles from Git; there is no human typing apply at prod (see §kubeconfig & contexts, §Production notes).
+    Always confirm `kubectl config current-context` before any mutating command, or use a shell prompt segment / kubectx to make context visible. The deeper fix is GitOps: changes go through a reviewed pull request, and an Argo CD/Flux controller running *in* the target cluster reconciles from Git; there is no human typing apply at prod (see §kubeconfig & contexts, §Production notes).
 
-   </details>
+    </details>
 
 3. **You run `kubectl port-forward pod/catalog 8080:8080` on a brand-new kind cluster with no `Service` and no cloud load balancer. Why does this work, and why is it explicitly not how you'd expose the Pod in production?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `port-forward` is a tunnel through the API server: kubectl opens an HTTPS connection to the API server, which proxies to the kubelet, which forwards to the Pod's container port. It needs no Service or LB. In production you don't want every user holding open an API-server tunnel; you use Services and Ingress so traffic flows through the data plane, not the control plane (see §How it works under the hood, port-forward).
+    `port-forward` is a tunnel through the API server: kubectl opens an HTTPS connection to the API server, which proxies to the kubelet, which forwards to the Pod's container port. It needs no Service or LB. In production you don't want every user holding open an API-server tunnel; you use Services and Ingress so traffic flows through the data plane, not the control plane (see §How it works under the hood, port-forward).
 
-   </details>
+    </details>
 
 4. **A teammate says, "We applied a NetworkPolicy, so the Pods are isolated." The API server accepted it without complaint. What do you check before you believe them?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The API server stores a NetworkPolicy whether or not the cluster's network
-   plugin enforces it, so acceptance proves nothing. The Kubernetes docs say a
-   policy has no effect without a controller that implements it. Check with a
-   connection, as step 8 does: a probe's request should succeed before the
-   policy and be denied under it. A request that still succeeds under the
-   policy means the plugin ignores the policy, and the cluster fails open (see
-   §Threats and controls).
+    The API server stores a NetworkPolicy whether or not the cluster's network
+    plugin enforces it, so acceptance proves nothing. The Kubernetes docs say a
+    policy has no effect without a controller that implements it. Check with a
+    connection, as step 8 does: a probe's request should succeed before the
+    policy and be denied under it. A request that still succeeds under the
+    policy means the plugin ignores the policy, and the cluster fails open (see
+    §Threats and controls).
 
-   </details>
+    </details>
 
 5. **Hands-on extension: bring up the cluster, deploy the catalog Pod, then `kind delete cluster --name bookstore` and `kind create cluster --name bookstore` again. Re-run `kubectl get pod catalog -n bookstore`. What's gone, and what's the point of this exercise?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Everything the cluster held is gone: the catalog Pod, the namespace, the
-   ServiceAccount, and the etcd data behind them. `kubectl get pod catalog -n
-   bookstore` returns `NotFound`, because the namespace no longer exists. The
-   point: local clusters are cattle, not pets. Treating "reset to clean" as a
-   one-command operation is a deliberate workflow that mirrors how production
-   clusters should be reproducible from manifests in Git, not by accumulated
-   hand-applied state (see §Tear down (and reset any time), §Production
-   notes).
+    Everything the cluster held is gone: the catalog Pod, the namespace, the
+    ServiceAccount, and the etcd data behind them. `kubectl get pod catalog -n
+    bookstore` returns `NotFound`, because the namespace no longer exists. The
+    point: local clusters are cattle, not pets. Treating "reset to clean" as a
+    one-command operation is a deliberate workflow that mirrors how production
+    clusters should be reproducible from manifests in Git, not by accumulated
+    hand-applied state (see §Tear down (and reset any time), §Production
+    notes).
 
-   </details>
+    </details>
 
 6. **A teammate runs `kubectl create namespace tools` and applies a vendor's Pod that runs as root. What happens on this chapter's cluster, what happens on a stock kind cluster, and why do the guide's own namespaces still carry labels?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   On this cluster the new namespace has no labels, so it takes the
-   `restricted` default, and the API server refuses the Pod and names the
-   fields that broke the level (step 4). On a stock kind cluster the default
-   is `privileged`, so the Pod is admitted without a word. The labels stay
-   because they are the first line of defence: they say what each namespace is
-   for, they travel with the manifests to a cluster that has no default, and
-   an exception is a label that the registry records. The default is the last
-   line, for the namespace nobody labelled (see §Why `restricted` is the
-   cluster default).
+    On this cluster the new namespace has no labels, so it takes the
+    `restricted` default, and the API server refuses the Pod and names the
+    fields that broke the level (step 4). On a stock kind cluster the default
+    is `privileged`, so the Pod is admitted without a word. The labels stay
+    because they are the first line of defence: they say what each namespace is
+    for, they travel with the manifests to a cluster that has no default, and
+    an exception is a label that the registry records. The default is the last
+    line, for the namespace nobody labelled (see §Why `restricted` is the
+    cluster default).
 
-   </details>
+    </details>
 
 ## Further reading
 

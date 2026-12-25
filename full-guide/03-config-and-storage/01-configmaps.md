@@ -691,39 +691,39 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **A teammate updates `LOG_LEVEL` in a ConfigMap consumed via `valueFrom.configMapKeyRef`. They wait, but the app still logs at `info`. What's happening, and why is the absence of update the *correct* default behavior?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Env vars are a one-shot snapshot taken at container start. The process already has its copy, so a later change to the ConfigMap has no effect on the running container. To pick up the change, run `kubectl rollout restart deployment`. That is the desirable behavior: an env-var change becomes an atomic, auditable, rollout-safe deploy, not a silent live mutation (see "Env vars are a one-shot snapshot" above).
+    Env vars are a one-shot snapshot taken at container start. The process already has its copy, so a later change to the ConfigMap has no effect on the running container. To pick up the change, run `kubectl rollout restart deployment`. That is the desirable behavior: an env-var change becomes an atomic, auditable, rollout-safe deploy, not a silent live mutation (see "Env vars are a one-shot snapshot" above).
 
-   </details>
+    </details>
 
 2. **You mount a single ConfigMap key with `subPath` to drop one file into `/etc/app/config.yaml`. You patch the ConfigMap and the file doesn't change. Why, and what's the fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A `subPath` mount is resolved once, at container start, and is not part of the synced projection. The docs say such a mount "will not receive ConfigMap updates." The fix is to mount the full directory, with no `subPath`, and have the app read `<mountPath>/<key>`. The other option is to accept a rollout to pick up the new value (see "subPath opts out of updates" above).
+    A `subPath` mount is resolved once, at container start, and is not part of the synced projection. The docs say such a mount "will not receive ConfigMap updates." The fix is to mount the full directory, with no `subPath`, and have the app read `<mountPath>/<key>`. The other option is to accept a rollout to pick up the new value (see "subPath opts out of updates" above).
 
-   </details>
+    </details>
 
 3. **Why is `immutable: true` on a ConfigMap a performance improvement at scale, and what changes about the rollout workflow when you use it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The docs say immutable ConfigMaps let the API server close their watches, which reduces load on the kube-apiserver in large clusters. The workflow changes too: every change becomes a new ConfigMap with a new name, such as `catalog-config-7a3f`, which a Deployment references and rolls out as a normal release. That is auditable and rollback-friendly, and the failing patch in step 6 is the reason (see "Immutable ConfigMaps" above).
+    The docs say immutable ConfigMaps let the API server close their watches, which reduces load on the kube-apiserver in large clusters. The workflow changes too: every change becomes a new ConfigMap with a new name, such as `catalog-config-7a3f`, which a Deployment references and rolls out as a normal release. That is auditable and rollback-friendly, and the failing patch in step 6 is the reason (see "Immutable ConfigMaps" above).
 
-   </details>
+    </details>
 
 4. **A teammate says the database password can go in `catalog-config` because only the catalog Pod mounts it. What do you check, and what do you tell them?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Mounting is not an access control. Run `kubectl auth can-i get configmaps` and `list` for every subject you care about, and read the `view` and `edit` ClusterRoles from step 3. Anyone bound to `view` reads every ConfigMap in the namespace, and the docs say ConfigMaps give no secrecy or encryption. Tell the teammate that the password goes in a Secret ([ch.02](02-secrets.md)), with its own RBAC, and that nothing about the Pod's mount changes who can read the object.
+    Mounting is not an access control. Run `kubectl auth can-i get configmaps` and `list` for every subject you care about, and read the `view` and `edit` ClusterRoles from step 3. Anyone bound to `view` reads every ConfigMap in the namespace, and the docs say ConfigMaps give no secrecy or encryption. Tell the teammate that the password goes in a Secret ([ch.02](02-secrets.md)), with its own RBAC, and that nothing about the Pod's mount changes who can read the object.
 
-   </details>
+    </details>
 
 5. **Hands-on extension: apply `15-catalog-config.yaml`, then run the `cfg-peek` Pod from step 4. In another terminal, patch `LOG_LEVEL` to `debug`. What do you observe, and what does it prove?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   `cfg-peek` prints `debug` without any restart. In the lab run that took 70 seconds after the patch. The volume projection is refreshed by the kubelet, and each key is a symlink into `..data`, so readers never see a half-written file. The same patch applied to an env-var consumer changes nothing until the next rollout. The mode you choose decides the update semantics (see steps 4 and 5).
+    `cfg-peek` prints `debug` without any restart. In the lab run that took 70 seconds after the patch. The volume projection is refreshed by the kubelet, and each key is a symlink into `..data`, so readers never see a half-written file. The same patch applied to an env-var consumer changes nothing until the next rollout. The mode you choose decides the update semantics (see steps 4 and 5).
 
-   </details>
+    </details>
 
 ## Further reading
 

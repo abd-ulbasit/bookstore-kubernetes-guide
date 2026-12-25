@@ -2676,95 +2676,95 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Name three failure modes that one-big-cluster cannot avoid no matter how you scale it.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) **Blast radius**: a control-plane outage (etcd corruption, bad CRD upgrade, a misconfigured webhook with `Fail`) takes every workload down at once. (2) **Region-pinned latency / regulatory**: serving EU customers from us-east-1 violates GDPR data residency and adds 100ms+ baseline latency. No scaling solves geography. (3) **Hard tenancy**: PSA + namespaces + NetworkPolicy isolate at the *soft* level, but a malicious tenant with a kernel exploit or a noisy neighbor saturating the kubelet can affect siblings; the only hard isolation is a separate cluster (or kernel: see [Part 05](../05-security/01-authn-authz-rbac.md)).
+    (1) **Blast radius**: a control-plane outage (etcd corruption, bad CRD upgrade, a misconfigured webhook with `Fail`) takes every workload down at once. (2) **Region-pinned latency / regulatory**: serving EU customers from us-east-1 violates GDPR data residency and adds 100ms+ baseline latency. No scaling solves geography. (3) **Hard tenancy**: PSA + namespaces + NetworkPolicy isolate at the *soft* level, but a malicious tenant with a kernel exploit or a noisy neighbor saturating the kubelet can affect siblings; the only hard isolation is a separate cluster (or kernel: see [Part 05](../05-security/01-authn-authz-rbac.md)).
 
-   </details>
+    </details>
 
 2. **An `ApplicationSet` with a cluster generator is supposed to deploy to 5 clusters, but only 3 received the workload. What's the diagnostic order?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) `kubectl get applicationset -n argocd <name> -o yaml` and read `status.resources`: the generated Applications and their status. A member missing from the list means the generator did not see it. (2) `kubectl get secrets -n argocd -l argocd.argoproj.io/secret-type=cluster`. Is the missing member's Secret there, and labelled `bookstore.example.com/fleet=true`? (3) Check the Secret's `env` label against the overlay path it selects. (4) Check the member's token. A token issued for 24 hours and not re-minted leaves the member unreachable; read the Application's connection status. (5) If the Applications exist but do not sync, check the AppProject's `destinations` (the Argo CD cluster names) and the member identity's Role.
+    (1) `kubectl get applicationset -n argocd <name> -o yaml` and read `status.resources`: the generated Applications and their status. A member missing from the list means the generator did not see it. (2) `kubectl get secrets -n argocd -l argocd.argoproj.io/secret-type=cluster`. Is the missing member's Secret there, and labelled `bookstore.example.com/fleet=true`? (3) Check the Secret's `env` label against the overlay path it selects. (4) Check the member's token. A token issued for 24 hours and not re-minted leaves the member unreachable; read the Application's connection status. (5) If the Applications exist but do not sync, check the AppProject's `destinations` (the Argo CD cluster names) and the member identity's Role.
 
-   </details>
+    </details>
 
 3. **You have two clusters that both run a `catalog` Service in namespace `bookstore`. How do you make `storefront` in cluster A call `catalog` in cluster B?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Three layers: (a) **Reachability**: non-overlapping Pod/Service CIDRs and a cross-cluster L3 path (Submariner with IPsec/VXLAN, cloud-native VPC peering, or a mesh gateway). (b) **Identity**: the two clusters need a shared trust domain so mTLS works; either both mesh into the same Istio multi-cluster mesh (primary-remote or multi-primary), or you stitch via external CA. (c) **Discovery**: the Kubernetes MCS API gives you `ServiceImport`/`ServiceExport`, or the mesh provides remote-Service auto-discovery. Pick a stack: simple is "Istio multi-primary with shared root CA": Service `catalog.bookstore.svc.cluster.local` resolves transparently across clusters. Sections 6 to 8 of this chapter run the Cilium path on two kind clusters, and section 9 covers the MCS API as concepts.
+    Three layers: (a) **Reachability**: non-overlapping Pod/Service CIDRs and a cross-cluster L3 path (Submariner with IPsec/VXLAN, cloud-native VPC peering, or a mesh gateway). (b) **Identity**: the two clusters need a shared trust domain so mTLS works; either both mesh into the same Istio multi-cluster mesh (primary-remote or multi-primary), or you stitch via external CA. (c) **Discovery**: the Kubernetes MCS API gives you `ServiceImport`/`ServiceExport`, or the mesh provides remote-Service auto-discovery. Pick a stack: simple is "Istio multi-primary with shared root CA": Service `catalog.bookstore.svc.cluster.local` resolves transparently across clusters. Sections 6 to 8 of this chapter run the Cilium path on two kind clusters, and section 9 covers the MCS API as concepts.
 
-   </details>
+    </details>
 
 4. **You're failing over Postgres from cluster A to cluster B. The CloudNativePG `Cluster` had 3 replicas in cluster A; cluster B was empty. Why is data-gravity the gating constraint?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Postgres replicas don't span clusters trivially because the WAL stream needs a stable network identity and storage in the standby cluster. Options: (a) **WAL archiving to object storage**: A streams WAL to S3, B replicas restore-from-archive; adds RPO seconds to minutes. (b) **Synchronous cross-cluster replication**: high WAN latency hurts every write. (c) **Async streaming replication via a public service**: works but exposes Postgres or needs careful network policy. Active-active multi-master is harder still (conflict resolution). The bookstore answer is usually "active-passive with WAL archiving + a tested failover runbook". See [Part 13 ch.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md).
+    Postgres replicas don't span clusters trivially because the WAL stream needs a stable network identity and storage in the standby cluster. Options: (a) **WAL archiving to object storage**: A streams WAL to S3, B replicas restore-from-archive; adds RPO seconds to minutes. (b) **Synchronous cross-cluster replication**: high WAN latency hurts every write. (c) **Async streaming replication via a public service**: works but exposes Postgres or needs careful network policy. Active-active multi-master is harder still (conflict resolution). The bookstore answer is usually "active-passive with WAL archiving + a tested failover runbook". See [Part 13 ch.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md).
 
-   </details>
+    </details>
 
 5. **Hands-on: spin up two kind clusters, register both with one Argo CD on a hub cluster, and apply an `ApplicationSet` that targets both. Now delete the cluster-B Secret from the hub. What happens to the Bookstore already deployed to cluster B?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The generator no longer produces an Application for cluster B, so the ApplicationSet controller acts on the Application it generated before. What happens next is set by the ApplicationSet's own sync policy, not by the Secret: read `spec.syncPolicy` in the `applicationsets` CRD (the `applicationsSync` and `preserveResourcesOnDeletion` fields) and the generated Application's finalizers. Those decide whether the workload on cluster B is removed or left behind as an orphan. Test it on a throwaway member before you rely on either outcome.
+    The generator no longer produces an Application for cluster B, so the ApplicationSet controller acts on the Application it generated before. What happens next is set by the ApplicationSet's own sync policy, not by the Secret: read `spec.syncPolicy` in the `applicationsets` CRD (the `applicationsSync` and `preserveResourcesOnDeletion` fields) and the generated Application's finalizers. Those decide whether the workload on cluster B is removed or left behind as an orphan. Test it on a throwaway member before you rely on either outcome.
 
-   </details>
+    </details>
 
 6. **A member's token leaks. What can the holder do, what can it not do, and how long does it work?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) Inside `bookstore` on that member only: create, change and delete the objects the Role lists, and read every Secret in that namespace. It cannot read other namespaces (the lab's `kube-system` read was refused), list Namespaces, or create PriorityClasses, which are cluster-scoped. (2) It works until its expiry, 24 hours here, because the duration was set explicitly. (3) Containment: delete the `fleet-argocd` ServiceAccount. A TokenRequest token is bound to it, so the token stops working. Deleting only the RoleBinding `fleet-deployer` is not enough, because the token can create RoleBindings and Secrets. After you delete the ServiceAccount, list the RoleBindings and Secrets in `bookstore`, remove any the fleet did not create, and rebuild the identity before you mint a new token. The Secrets the namespace holds are the real exposure, which is why the credentials that matter stay out of Git.
+    (1) Inside `bookstore` on that member only: create, change and delete the objects the Role lists, and read every Secret in that namespace. It cannot read other namespaces (the lab's `kube-system` read was refused), list Namespaces, or create PriorityClasses, which are cluster-scoped. (2) It works until its expiry, 24 hours here, because the duration was set explicitly. (3) Containment: delete the `fleet-argocd` ServiceAccount. A TokenRequest token is bound to it, so the token stops working. Deleting only the RoleBinding `fleet-deployer` is not enough, because the token can create RoleBindings and Secrets. After you delete the ServiceAccount, list the RoleBindings and Secrets in `bookstore`, remove any the fleet did not create, and rebuild the identity before you mint a new token. The Secrets the namespace holds are the real exposure, which is why the credentials that matter stay out of Git.
 
-   </details>
+    </details>
 
 7. **Security: in a ClusterMesh, a client in cluster A is refused by B's
    policy while B's own client is allowed. Name the default that caused it,
    the label that fixes it, and what a mesh does to the trust boundary.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-      The default is `clustermesh.policyDefaultLocalCluster`, true in the chart:
-   in 1.20 a policy selects the endpoints of its own cluster only, unless it
-   names a cluster (in 1.18 and lower it selected all clusters). The label is
-   `io.cilium.k8s.policy.cluster`, set to the cluster name of the client
-   (`p11-06-a` in step 7n). Step 7m refused the client in A and admitted B's
-   own, and step 7n admitted the client from A. A mesh makes the connected
-   clusters one trust domain, so a Pod in one cluster is a Pod on the network of
-   the other, and policy is the boundary. Policies are not distributed, so each
-   cluster needs its own copy.
+    The default is `clustermesh.policyDefaultLocalCluster`, true in the chart:
+    in 1.20 a policy selects the endpoints of its own cluster only, unless it
+    names a cluster (in 1.18 and lower it selected all clusters). The label is
+    `io.cilium.k8s.policy.cluster`, set to the cluster name of the client
+    (`p11-06-a` in step 7n). Step 7m refused the client in A and admitted B's
+    own, and step 7n admitted the client from A. A mesh makes the connected
+    clusters one trust domain, so a Pod in one cluster is a Pod on the network of
+    the other, and policy is the boundary. Policies are not distributed, so each
+    cluster needs its own copy.
 
-   </details>
+    </details>
 
 8. **Hands-on: with `service.cilium.io/affinity: local` on a global Service,
    scale the local backend to zero while a client keeps sending requests, and
    read the counts. What should you see, and what does the result not tell
    you?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-      The requests move to the backend in the other cluster while the local
-   endpoint leaves the table. The recorded run (step 7l) had 24 answers from
-   `web-a`, one failure and 55 from `web-b` in 80 requests. The counts give no
-   switch time, one run gives no failure rate, and scaling to zero is an orderly
-   removal, not a lost cluster. Do not take a timing, a rate or a guarantee from
-   it.
+    The requests move to the backend in the other cluster while the local
+    endpoint leaves the table. The recorded run (step 7l) had 24 answers from
+    `web-a`, one failure and 55 from `web-b` in 80 requests. The counts give no
+    switch time, one run gives no failure rate, and scaling to zero is an orderly
+    removal, not a lost cluster. Do not take a timing, a rate or a guarantee from
+    it.
 
-   </details>
+    </details>
 
 9. **Security: the router sends each request to the cell named in
    `x-tenant`. What can a caller do with that header, what is the control,
    and what does the 404 in step 10h show?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) A caller who sends another tenant's name reaches that tenant's cell,
-   because the lab trusts the header as sent. (2) The control is a key the
-   router takes from something it verifies, such as a token it checks or a
-   host name it has issued. The router refuses a key it cannot verify. The lab
-   has no TLS and does not do this, so it shows the gap, not the fix. (3) The
-   404 shows the default the lab does refuse: an unknown tenant and a request
-   with no header both get no cell, and there is no default cell to fall back
-   to. A known tenant's header can still be forged, so the 404 closes one gap
-   and not the other.
+    (1) A caller who sends another tenant's name reaches that tenant's cell,
+    because the lab trusts the header as sent. (2) The control is a key the
+    router takes from something it verifies, such as a token it checks or a
+    host name it has issued. The router refuses a key it cannot verify. The lab
+    has no TLS and does not do this, so it shows the gap, not the fix. (3) The
+    404 shows the default the lab does refuse: an unknown tenant and a request
+    with no header both get no cell, and there is no default cell to fall back
+    to. A known tenant's header can still be forged, so the 404 closes one gap
+    and not the other.
 
-   </details>
+    </details>
 
 10. **Hands-on: with 10 workers and shards of 3, how many shuffle shards are
     there, what share of tenants lose all three workers to one bad tenant,

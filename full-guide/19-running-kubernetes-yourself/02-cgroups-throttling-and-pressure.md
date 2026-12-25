@@ -2728,138 +2728,138 @@ rate(container_pressure_cpu_waiting_seconds_total[5m])
 
 1. **A server with a 200m CPU limit averages 86m, and its requests still
    take three to four times as long as the same server with no limit. Why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The limit is a quota per period. A 200m limit is `cpu.max` of `20000
-   100000` (step 4), so the container gets 20 ms of CPU in each 100 ms
-   period. Step 5a calibrates one request to about 40 ms of CPU. A request
-   uses the 20 ms quota and then waits for the next period. Step 5 shows
-   `web-limited` with a median of 142 ms against 41 ms for `web-free`, and 38
-   of 89 periods throttled. The average of 86m is below 200m because the
-   server idles between requests, and an average hides the bursts. The wait
-   happens inside each request.
+    The limit is a quota per period. A 200m limit is `cpu.max` of `20000
+    100000` (step 4), so the container gets 20 ms of CPU in each 100 ms
+    period. Step 5a calibrates one request to about 40 ms of CPU. A request
+    uses the 20 ms quota and then waits for the next period. Step 5 shows
+    `web-limited` with a median of 142 ms against 41 ms for `web-free`, and 38
+    of 89 periods throttled. The average of 86m is below 200m because the
+    server idles between requests, and an average hides the bursts. The wait
+    happens inside each request.
 
-   </details>
+    </details>
 
 2. **A Burstable Pod with no CPU limit reads `max 100000` in `cpu.max`. Why
    is there no quota, and what does `nr_periods` read?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The quota comes from the CPU limit, and `qos-burstable` has a CPU request
-   of 250m and no limit, so step 3 reads `cpu.max:max 100000`. `max` means no
-   quota. The lab's unlimited container, `spin-free`, used 999m of CPU and
-   its `cpu.stat` read `nr_periods 0` and `nr_throttled 0` (steps 4 and 4b).
-   With no quota, the counters stayed at zero, so a zero `nr_throttled` on
-   such a container says nothing about how long it waited.
+    The quota comes from the CPU limit, and `qos-burstable` has a CPU request
+    of 250m and no limit, so step 3 reads `cpu.max:max 100000`. `max` means no
+    quota. The lab's unlimited container, `spin-free`, used 999m of CPU and
+    its `cpu.stat` read `nr_periods 0` and `nr_throttled 0` (steps 4 and 4b).
+    With no quota, the counters stayed at zero, so a zero `nr_throttled` on
+    such a container says nothing about how long it waited.
 
-   </details>
+    </details>
 
 3. **Two busy Pods share one CPU. One requests 1 CPU and one requests 100m.
    How does the CPU split, and which Pod waits more?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The weights were 100 for `spin-big` and 17 for `spin-small`. Over 20
-   seconds `spin-big` used 711m and `spin-small` used 73m, about 91:9. The
-   two Pods are siblings under the Burstable slice, so their Pod cgroups'
-   weights decide the split. The lab did not read those files; the linear
-   formula from step 3b gives 39 and 4 for these requests, which is 90.7:9.3
-   (arithmetic, not a capture). The container weights of 100 and 17 are not
-   what split the CPU. The smaller Pod waits more. Step 6b shows
-   `spin-small` with a `some avg10` of 82.75, against 25.47 for `spin-big`,
-   and step 6c shows the waiting counter at 8.59 seconds against 3.92.
+    The weights were 100 for `spin-big` and 17 for `spin-small`. Over 20
+    seconds `spin-big` used 711m and `spin-small` used 73m, about 91:9. The
+    two Pods are siblings under the Burstable slice, so their Pod cgroups'
+    weights decide the split. The lab did not read those files; the linear
+    formula from step 3b gives 39 and 4 for these requests, which is 90.7:9.3
+    (arithmetic, not a capture). The container weights of 100 and 17 are not
+    what split the CPU. The smaller Pod waits more. Step 6b shows
+    `spin-small` with a `some avg10` of 82.75, against 25.47 for `spin-big`,
+    and step 6c shows the waiting counter at 8.59 seconds against 3.92.
 
-   </details>
+    </details>
 
 4. **CPU pressure is high on a container, but the node is mostly idle. Is it
    throttling or contention, and which file tells you?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Pressure alone does not tell you. In step 4b, `spin-limited` read `some
-   avg10=67.56` on a node with spare CPU, because its quota ran out in each
-   period. `cpu.stat` tells you: a rising `nr_throttled` (211 of 213
-   `nr_periods` in step 4b) means the Pod's own limit is the cause, and the
-   fix is that limit. `spin-small` in step 6 had high pressure and counted no
-   throttled periods, so its cause was contention with `spin-big`.
+    Pressure alone does not tell you. In step 4b, `spin-limited` read `some
+    avg10=67.56` on a node with spare CPU, because its quota ran out in each
+    period. `cpu.stat` tells you: a rising `nr_throttled` (211 of 213
+    `nr_periods` in step 4b) means the Pod's own limit is the cause, and the
+    fix is that limit. `spin-small` in step 6 had high pressure and counted no
+    throttled periods, so its cause was contention with `spin-big`.
 
-   </details>
+    </details>
 
 5. **What does 1.37 write to `memory.high` by default? And with
    `memoryThrottlingFactor: 0.5` for a container with a 32Mi request and a
    64Mi limit?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   By default it writes no `memory.high`. Step 7 shows `memory.high:max`. The
-   MemoryQoS gate is on by default in 1.37, but `memoryThrottlingFactor` is
-   unset (`"memoryThrottlingFactor":null` in step 1), so the kubelet sets
-   nothing. With the factor at 0.5, a Burstable container gets
-   `request + factor * (limit - request)`. That is `32Mi + 0.5 * 32Mi`,
-   which is 48Mi, or 50331648 bytes. Step 7c shows `memory.high:50331648` for
-   `memfill-qos`, and `memory.low:33554432` because
-   `memoryReservationPolicy` is `TieredReservation`.
+    By default it writes no `memory.high`. Step 7 shows `memory.high:max`. The
+    MemoryQoS gate is on by default in 1.37, but `memoryThrottlingFactor` is
+    unset (`"memoryThrottlingFactor":null` in step 1), so the kubelet sets
+    nothing. With the factor at 0.5, a Burstable container gets
+    `request + factor * (limit - request)`. That is `32Mi + 0.5 * 32Mi`,
+    which is 48Mi, or 50331648 bytes. Step 7c shows `memory.high:50331648` for
+    `memfill-qos`, and `memory.low:33554432` because
+    `memoryReservationPolicy` is `TieredReservation`.
 
-   </details>
+    </details>
 
 6. **Security: which kubelet subresources should a metrics scraper get, and
    why not `nodes/proxy`?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The scraper gets `nodes/metrics` and `nodes/stats`. In step 6d a token
-   with only those two read `/metrics/cadvisor` and `/stats/summary` with
-   HTTP 200, and `/configz` and `/pods` were refused with HTTP 403. Most
-   other paths, such as exec, map to `nodes/proxy`, and a `get` on it is not
-   read-only, so a scraper holding it could run commands in any container on
-   the node. The path table is in [05.06][ch0506] ([kubelet authentication and
-   authorization][kubelet-authz]).
+    The scraper gets `nodes/metrics` and `nodes/stats`. In step 6d a token
+    with only those two read `/metrics/cadvisor` and `/stats/summary` with
+    HTTP 200, and `/configz` and `/pods` were refused with HTTP 403. Most
+    other paths, such as exec, map to `nodes/proxy`, and a `get` on it is not
+    read-only, so a scraper holding it could run commands in any container on
+    the node. The path table is in [05.06][ch0506] ([kubelet authentication and
+    authorization][kubelet-authz]).
 
-   </details>
+    </details>
 
 7. **When would you leave the CPU limit off, and what do you watch
    instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   For a trusted, latency-sensitive service whose request is honest, on a
-   node with headroom. Step 5 shows what a tight limit costs: `web-limited`
-   at 142 ms against 41 ms. Step 6 shows the request deciding who waits once
-   the node is full. Without a limit the throttled ratio reads zero and
-   cannot warn you, so watch the container's CPU pressure
-   (`container_pressure_cpu_waiting_seconds_total`) and the node's spare
-   CPU. Keep the `CPUThrottlingHigh` alert for Pods that carry a limit. Its
-   runbook says not to raise a limit unless the application behaves
-   erratically ([runbook][runbook]).
+    For a trusted, latency-sensitive service whose request is honest, on a
+    node with headroom. Step 5 shows what a tight limit costs: `web-limited`
+    at 142 ms against 41 ms. Step 6 shows the request deciding who waits once
+    the node is full. Without a limit the throttled ratio reads zero and
+    cannot warn you, so watch the container's CPU pressure
+    (`container_pressure_cpu_waiting_seconds_total`) and the node's spare
+    CPU. Keep the `CPUThrottlingHigh` alert for Pods that carry a limit. Its
+    runbook says not to raise a limit unless the application behaves
+    erratically ([runbook][runbook]).
 
-   </details>
+    </details>
 
 8. **A Go 1.25 service has a 1 CPU limit on a 16 CPU node, and it reports
    GOMAXPROCS 2. Why not 1, and what still throttles it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The default rounds the limit up, and it has a floor of 2 unless the machine
-   has fewer than 2 CPUs ([runtime package][goruntime]). A 1 CPU limit gives 2,
-   as the Go 1.25 Pod in step 5d shows. Two threads that stay busy can use 2
-   CPUs of quota against a budget of 1: that Pod was throttled in 80 of 80
-   periods, with a heartbeat p99 of 61.5 ms. Set GOMAXPROCS to 1 from the
-   downward API, which the third Pod in step 5d did (14 of 80 periods
-   throttled, p99 39.3 ms), or raise the limit to the burst. Do not compare
-   the medians: they were 19.2 and 19.1 ms, because the heartbeat also waits
-   behind busy goroutines in the Go scheduler, and that wait is not throttling.
+    The default rounds the limit up, and it has a floor of 2 unless the machine
+    has fewer than 2 CPUs ([runtime package][goruntime]). A 1 CPU limit gives 2,
+    as the Go 1.25 Pod in step 5d shows. Two threads that stay busy can use 2
+    CPUs of quota against a budget of 1: that Pod was throttled in 80 of 80
+    periods, with a heartbeat p99 of 61.5 ms. Set GOMAXPROCS to 1 from the
+    downward API, which the third Pod in step 5d did (14 of 80 periods
+    throttled, p99 39.3 ms), or raise the limit to the burst. Do not compare
+    the medians: they were 19.2 and 19.1 ms, because the heartbeat also waits
+    behind busy goroutines in the Go scheduler, and that wait is not throttling.
 
-   </details>
+    </details>
 
 9. **A Go service has 40 MiB of live data and a 64 MiB limit. With no
    GOMEMLIMIT it is OOMKilled. With GOMEMLIMIT at 52MiB it survives. What does
    the 52MiB cost, and why not 64MiB?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The cost is CPU for garbage collection. The step 7e Pod ran 293 GC cycles
-   in 6 seconds, against 32 for the roomy Pod with a 128 MiB limit and no
-   GOMEMLIMIT. GOMEMLIMIT is soft, and it counts only the memory that the Go
-   runtime manages, while the cgroup limit applies to everything the cgroup
-   holds. A GOMEMLIMIT equal to the cgroup limit would leave no room for the
-   difference, which is why the GC guide advises headroom ([GC
-   guide][gcguide]). The lab tried only 52MiB, so it does not show where the
-   safe line is.
+    The cost is CPU for garbage collection. The step 7e Pod ran 293 GC cycles
+    in 6 seconds, against 32 for the roomy Pod with a 128 MiB limit and no
+    GOMEMLIMIT. GOMEMLIMIT is soft, and it counts only the memory that the Go
+    runtime manages, while the cgroup limit applies to everything the cgroup
+    holds. A GOMEMLIMIT equal to the cgroup limit would leave no room for the
+    difference, which is why the GC guide advises headroom ([GC
+    guide][gcguide]). The lab tried only 52MiB, so it does not show where the
+    safe line is.
 
-   </details>
+    </details>
 
 ## Further reading
 

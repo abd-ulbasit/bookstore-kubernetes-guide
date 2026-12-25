@@ -808,47 +808,47 @@ all six are yes):
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **The chapter lays out four cost-control horizons (CI-time / spend-time / forecast-time / post-mortem). Which one catches "a PR that adds 3 NAT gateways" and why are the other three not enough?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Horizon 0: CI-time, via `infracost diff` running against the Terraform plan in the PR workflow. It surfaces about `+$99/month` (3 NAT gateways at about $33 each) in the PR description before merge, where a reviewer can challenge it. Spend-time (OpenCost / Cost Explorer) only shows you the bill *after* the resources exist; forecast-time (AWS Budgets) catches it *after merge and apply* once the burn rate ticks up; post-mortem (CUR) is purely retrospective. The earlier the horizon, the cheaper the fix: a denied PR costs nothing; an alarm catches you after spend.
+    Horizon 0: CI-time, via `infracost diff` running against the Terraform plan in the PR workflow. It surfaces about `+$99/month` (3 NAT gateways at about $33 each) in the PR description before merge, where a reviewer can challenge it. Spend-time (OpenCost / Cost Explorer) only shows you the bill *after* the resources exist; forecast-time (AWS Budgets) catches it *after merge and apply* once the burn rate ticks up; post-mortem (CUR) is purely retrospective. The earlier the horizon, the cheaper the fix: a denied PR costs nothing; an alarm catches you after spend.
 
-   </details>
+    </details>
 
 2. **You get a budget alarm at 3am: "monthly forecast 110% of cap." Cost Explorer is 24-hour lagged so the bill is yesterday's view. What's your 60-minute triage?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Start in-cluster with OpenCost, which reads Prometheus, to identify the namespace/tenant burning the spend right now. Cross-check with `kubectl top nodes` / `kubectl get nodes -L node.kubernetes.io/instance-type` for unexpected instance shapes Karpenter provisioned (a misconfigured NodePool falling back to on-demand `m5.24xlarge` is a common offender , and one left running for a month costs thousands of dollars). Then pull Cost Explorer for yesterday's per-service breakdown to confirm. If you find a runaway NodePool, scale it to zero or fix the `weight` / spot capacity provider; that's a containment first, root-cause second sequence.
+    Start in-cluster with OpenCost, which reads Prometheus, to identify the namespace/tenant burning the spend right now. Cross-check with `kubectl top nodes` / `kubectl get nodes -L node.kubernetes.io/instance-type` for unexpected instance shapes Karpenter provisioned (a misconfigured NodePool falling back to on-demand `m5.24xlarge` is a common offender , and one left running for a month costs thousands of dollars). Then pull Cost Explorer for yesterday's per-service breakdown to confirm. If you find a runaway NodePool, scale it to zero or fix the `weight` / spot capacity provider; that's a containment first, root-cause second sequence.
 
-   </details>
+    </details>
 
 3. **A team activates cost-allocation tags but the per-tenant view shows 35% "unallocated." What's likely wrong and what does production-grade tagging discipline look like?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Activation applies from the activation date on, so earlier spend lands in "unallocated" unless a management account backfills the tag (up to twelve months, and only for resources that carried it). Production tagging discipline: (1) declare a mandatory tag set (`Environment`, `Cluster`, `Tenant`, `CostCenter`) in Terraform's `default_tags` so every resource Terraform manages gets them, (2) activate the tags in Billing → Cost allocation tags on day one of the account, (3) audit with `aws resourcegroupstaggingapi get-resources` for untagged resources monthly, (4) enforce via SCP or a Kyverno admission policy on K8s side. The "<1% unallocated" in the checklist is the target.
+    Activation applies from the activation date on, so earlier spend lands in "unallocated" unless a management account backfills the tag (up to twelve months, and only for resources that carried it). Production tagging discipline: (1) declare a mandatory tag set (`Environment`, `Cluster`, `Tenant`, `CostCenter`) in Terraform's `default_tags` so every resource Terraform manages gets them, (2) activate the tags in Billing → Cost allocation tags on day one of the account, (3) audit with `aws resourcegroupstaggingapi get-resources` for untagged resources monthly, (4) enforce via SCP or a Kyverno admission policy on K8s side. The "<1% unallocated" in the checklist is the target.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: open a PR against the bookstore-platform tree adding a single `aws_nat_gateway` per AZ in three AZs. Check the `make plan-cost` output.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   `infracost diff` outputs a per-resource cost change in the PR description: three new NAT gateways at $0.045/hr (about $33/month each), so the summary shows a monthly change of about +$99. If the workflow is wired correctly, the PR comment also shows the percentage change vs current monthly. That visibility is what the chapter calls "the cost change becomes a code-review concern". The reviewer asks "do we need 3 NAT GWs or will 1 + private routes do?" *before* merge.
+    `infracost diff` outputs a per-resource cost change in the PR description: three new NAT gateways at $0.045/hr (about $33/month each), so the summary shows a monthly change of about +$99. If the workflow is wired correctly, the PR comment also shows the percentage change vs current monthly. That visibility is what the chapter calls "the cost change becomes a code-review concern". The reviewer asks "do we need 3 NAT GWs or will 1 + private routes do?" *before* merge.
 
-   </details>
+    </details>
 
 5. **The alarm topic's key policy grants `budgets.amazonaws.com`
    `kms:GenerateDataKey*` and `kms:Decrypt` only under an
    `aws:SourceAccount` condition. What does that condition prevent, and why
    can the AWS managed key `alias/aws/sns` not carry the grant instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The condition limits the grant to Budgets requests made for this account,
-   so a Budgets service acting for another account cannot use your key (the
-   confused-deputy case). The AWS managed key's policy cannot be edited, so
-   the grant cannot be added to it, and Budgets cannot publish to a topic
-   encrypted with it. The customer managed key in the tree carries the grant
-   in its own policy.
+    The condition limits the grant to Budgets requests made for this account,
+    so a Budgets service acting for another account cannot use your key (the
+    confused-deputy case). The AWS managed key's policy cannot be edited, so
+    the grant cannot be added to it, and Budgets cannot publish to a topic
+    encrypted with it. The customer managed key in the tree carries the grant
+    in its own policy.
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -2428,7 +2428,7 @@ The checklist:
 `ArnEquals` condition on the Pod Identity role. What does the condition do,
 and what changes without it?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 `aws:PrincipalARN` pins the caller to the one Pod Identity role the agent
@@ -2443,7 +2443,7 @@ ServiceAccount binding still comes from the association.
 
 **2. Which access entry types may name a principal in another account?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 Only `STANDARD`. For every other type, the principal's ARN must be in the
@@ -2456,7 +2456,7 @@ you create the entry.
 the cache is 59 minutes. What happens if a chained call asks for more than an
 hour, and what does editing the association do to a running Pod?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 A chained session is capped at one hour, whatever the role's maximum session
@@ -2470,7 +2470,7 @@ credentials until the 59 minutes pass or the Pod is recreated.
 **4. You have 1,000 nodes at 110 Pods each. Which designs run out in a /16,
 and why does prefix delegation not help?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 The GKE alias design and the AKS overlay both run out. At 110 Pods a node
@@ -2489,7 +2489,7 @@ different allocation mode.
 **5. You read "with an explicit deny in a resource control policy". Whose
 account, whose policy, and what do you read first?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 The account is the one that owns the resource being called, not the caller's
@@ -2506,7 +2506,7 @@ another type can still be there.
 
 **6. Why do moto steps 10 to 13 not prove that a trust policy works?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 moto does not evaluate the trust policy by default. Step 10 issued credentials
@@ -2521,7 +2521,7 @@ test account, where a denial names the policy that caused it.
 **7. A private AKS cluster is reachable from its own VNet but a hub VNet
 cannot resolve the API server's name. Why, and what are the fixes?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 AKS creates the private DNS zone in the node resource group and links it only

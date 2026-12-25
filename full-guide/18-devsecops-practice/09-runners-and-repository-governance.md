@@ -3746,95 +3746,95 @@ is the one Argo CD's application docs give.
 
 1. **Why does `restricted` refuse the Docker-in-Docker template, and what are
    the three violations?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The DinD template needs a privileged daemon. The violations are: the `dind`
-   container sets `privileged: true`; the `init-dind-externals` and `dind`
-   containers do not set `allowPrivilegeEscalation: false`; and the same two
-   containers do not drop capabilities. Do not lower the namespace to fit the
-   template. Use the Kubernetes-mode template, which `restricted` admits.
+    The DinD template needs a privileged daemon. The violations are: the `dind`
+    container sets `privileged: true`; the `init-dind-externals` and `dind`
+    containers do not set `allowPrivilegeEscalation: false`; and the same two
+    containers do not drop capabilities. Do not lower the namespace to fit the
+    template. Use the Kubernetes-mode template, which `restricted` admits.
 
-   </details>
+    </details>
 
 2. **Why is a Pod that mounts `docker.sock` as good as host access?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The socket is the Docker daemon's control API, and the daemon requires root
-   unless it runs rootless. Docker's guidance says "only trusted users should
-   be allowed to control your Docker daemon", and that sharing a host
-   directory lets a container alter the host filesystem without restriction.
-   Whoever reaches the socket can ask the daemon for such a container. The
-   lab's `restricted` namespace refused the `docker-sock` Pod for its
-   `hostPath` volume. For the baseline, see [Part 05 ch.02][ch05-02].
+    The socket is the Docker daemon's control API, and the daemon requires root
+    unless it runs rootless. Docker's guidance says "only trusted users should
+    be allowed to control your Docker daemon", and that sharing a host
+    directory lets a container alter the host filesystem without restriction.
+    Whoever reaches the socket can ask the daemon for such a container. The
+    lab's `restricted` namespace refused the `docker-sock` Pod for its
+    `hostPath` volume. For the baseline, see [Part 05 ch.02][ch05-02].
 
-   </details>
+    </details>
 
 3. **After default-deny, which requests still worked in the lab, and what did
    the policy have to allow for that?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `api.github.com` still replied (HTTP 403 in the recording, the same as before
-   the policy) and the victim's name still resolved.
-   The victim in the other namespace and the API server both timed out with
-   curl exit 28. Default-deny selects every Pod and allows nothing, so the
-   policy has to name each allow: DNS to `kube-dns`, and TCP 443 to the
-   internet with the private and link-local ranges excepted. The lab did not
-   run the policy without the DNS rule, so what happens then is Kubernetes'
-   documented behaviour and was not observed.
+    `api.github.com` still replied (HTTP 403 in the recording, the same as before
+    the policy) and the victim's name still resolved.
+    The victim in the other namespace and the API server both timed out with
+    curl exit 28. Default-deny selects every Pod and allows nothing, so the
+    policy has to name each allow: DNS to `kube-dns`, and TCP 443 to the
+    internet with the private and link-local ranges excepted. The lab did not
+    run the policy without the DNS rule, so what happens then is Kubernetes'
+    documented behaviour and was not observed.
 
-   </details>
+    </details>
 
 4. **What do the NetworkPolicy docs say about node traffic, and what does that
    mean for the API server result?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The docs say IP block rules always allow traffic to and from the node where
-   a Pod runs. The lab's stand-in still timed out on the API server, and the
-   transcript does not show whether that address sits on the node, so the
-   docs alone do not explain the timeout. Test the API server path on your own
-   cluster and CNI. The docs also warn that a NetworkPolicy "will have no
-   effect" without a controller that implements it. Source:
-   [Kubernetes NetworkPolicy][k8s-netpol].
+    The docs say IP block rules always allow traffic to and from the node where
+    a Pod runs. The lab's stand-in still timed out on the API server, and the
+    transcript does not show whether that address sits on the node, so the
+    docs alone do not explain the timeout. Test the API server path on your own
+    cluster and CNI. The docs also warn that a NetworkPolicy "will have no
+    effect" without a controller that implements it. Source:
+    [Kubernetes NetworkPolicy][k8s-netpol].
 
-   </details>
+    </details>
 
 5. **A teammate says the plan passed, so the change is safe to apply. What
    does the lab show against that?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   With `sha_pinning_required` set to `false`, `terraform plan` still planned
-   the same four resources without error. Only the policy gate, which reads
-   the plan's JSON, failed it with exit 1. A valid plan is not a safe plan, so
-   the gate belongs in CI beside `terraform validate`. The lab ran this
-   against a local stand-in, so it shows what the provider sends, not what
-   GitHub accepts.
+    With `sha_pinning_required` set to `false`, `terraform plan` still planned
+    the same four resources without error. Only the policy gate, which reads
+    the plan's JSON, failed it with exit 1. A valid plan is not a safe plan, so
+    the gate belongs in CI beside `terraform validate`. The lab ran this
+    against a local stand-in, so it shows what the provider sends, not what
+    GitHub accepts.
 
-   </details>
+    </details>
 
 6. **Why did head mode sync C4 but strict mode refuse C5, and what does the
    seal commit change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Head mode checks only the commit the revision points to. C4 is signed by
-   the trusted key, so it synced, even though commits beneath it were unsigned
-   or signed by an unlisted key. Strict mode checks every ancestor, so C5,
-   which sits on top of those commits, was refused. The seal is a signed
-   commit with the `Argocd-gpg-seal` trailer, which tells strict mode to stop
-   looking behind it. It does not rewrite history, so the bad commits remain.
-   The seal is a review record, not a fix.
+    Head mode checks only the commit the revision points to. C4 is signed by
+    the trusted key, so it synced, even though commits beneath it were unsigned
+    or signed by an unlisted key. Strict mode checks every ancestor, so C5,
+    which sits on top of those commits, was refused. The seal is a signed
+    commit with the `Argocd-gpg-seal` trailer, which tells strict mode to stop
+    looking behind it. It does not rewrite history, so the bad commits remain.
+    The seal is a review record, not a fix.
 
-   </details>
+    </details>
 
 7. **Why does a gitsign commit not satisfy a ruleset's `required_signatures`?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The rule accepts only commits that GitHub marks as verified. GitHub does not
-   recognise gitsign signatures, because the Sigstore root is not in its trust
-   store, and checking a gitsign signature needs Rekor. The lab did not run
-   gitsign, so test this on your own repository. Sources:
-   [gitsign README][gitsign], [GitHub commit signature verification][gh-sig].
+    The rule accepts only commits that GitHub marks as verified. GitHub does not
+    recognise gitsign signatures, because the Sigstore root is not in its trust
+    store, and checking a gitsign signature needs Rekor. The lab did not run
+    gitsign, so test this on your own repository. Sources:
+    [gitsign README][gitsign], [GitHub commit signature verification][gh-sig].
 
-   </details>
+    </details>
 
 ## Further reading
 

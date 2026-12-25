@@ -3337,83 +3337,83 @@ Checklist:
 
 1. **Why is `FailOpen` versus `FailClose` an SLO decision, and what did the lab
    show about checking it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `FailOpen` keeps requests flowing when the picker is gone, but places them
-   without scoring: no shedding by priority and no prefix affinity.
-   `FailClose` keeps every request on the picker's decision, so a picker
-   outage becomes request errors (500 in 2 to 9 ms in step 11). Which one a
-   route needs depends on what an error costs against an unscored request.
-   The lab also showed that the InferencePool said `FailClose` while the
-   gateway still allowed failure and answered 200, so the check is the
-   gateway's own `failure_mode_allow`, not the pool.
+    `FailOpen` keeps requests flowing when the picker is gone, but places them
+    without scoring: no shedding by priority and no prefix affinity.
+    `FailClose` keeps every request on the picker's decision, so a picker
+    outage becomes request errors (500 in 2 to 9 ms in step 11). Which one a
+    route needs depends on what an error costs against an unscored request.
+    The lab also showed that the InferencePool said `FailClose` while the
+    gateway still allowed failure and answered 200, so the check is the
+    gateway's own `failure_mode_allow`, not the pool.
 
-   </details>
+    </details>
 
 2. **A client gets a 429 with `x-llm-d-request-dropped-reason:
    rejected-saturated`. What does the response tell it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The picker shed the request because the pool was saturated and the request
-   was sheddable, that is, its priority was below zero. The 429 is a load and
-   priority decision, not a fault in the model, and the header gives the
-   reason in a form a client can log. A client that retries at once adds load
-   to a pool that has just refused it, so it should back off or drop the
-   work.
+    The picker shed the request because the pool was saturated and the request
+    was sheddable, that is, its priority was below zero. The 429 is a load and
+    priority decision, not a fault in the model, and the header gives the
+    reason in a form a client can log. A client that retries at once adds load
+    to a pool that has just refused it, so it should back off or drop the
+    work.
 
-   </details>
+    </details>
 
 3. **The plain-Service run reported 44 percent prefix hits. Why is that not
    a measure of a balancing rule?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It is one run, and the other five recordings of the same step gave 37, 37,
-   23, 45 and 41 percent. The prompts scatter by chance, the per-replica query
-   counts were uneven, and the lab never checked which rule the Service used.
-   A plain Service balances connections, at random in iptables and nftables
-   mode ([12.06][ref-1206-why]). The number describes that path in that run.
-   It does not isolate one balancing rule, and it is not a clean comparison
-   with the picker's 90 percent, which was the same in every recording.
+    It is one run, and the other five recordings of the same step gave 37, 37,
+    23, 45 and 41 percent. The prompts scatter by chance, the per-replica query
+    counts were uneven, and the lab never checked which rule the Service used.
+    A plain Service balances connections, at random in iptables and nftables
+    mode ([12.06][ref-1206-why]). The number describes that path in that run.
+    It does not isolate one balancing rule, and it is not a clean comparison
+    with the picker's 90 percent, which was the same in every recording.
 
-   </details>
+    </details>
 
 4. **One member of a three-Pod group dies. What happens to the group?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Under the default `RecreateGroupOnPodRestart`, the LWS controller recreates
-   the whole group. In step 21 the three Pods of group 0 got new UIDs after
-   one worker was deleted, and group 1 kept its Pods. One Pod's failure takes
-   its replica out of service for the group's whole load time.
+    Under the default `RecreateGroupOnPodRestart`, the LWS controller recreates
+    the whole group. In step 21 the three Pods of group 0 got new UIDs after
+    one worker was deleted, and group 1 kept its Pods. One Pod's failure takes
+    its replica out of service for the group's whole load time.
 
-   </details>
+    </details>
 
 5. **A third group of three Pods stays Pending on a three-node cluster. Why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The scheduler's event says one node has a taint the Pod does not tolerate,
-   which is the control plane, and the other two do not match the
-   anti-affinity rule, because exclusive placement gives each group a node of
-   its own and both workers hold one. Capacity is counted in whole domains,
-   so the fix is another node, not a retry.
+    The scheduler's event says one node has a taint the Pod does not tolerate,
+    which is the control plane, and the other two do not match the
+    anti-affinity rule, because exclusive placement gives each group a node of
+    its own and both workers hold one. Capacity is counted in whole domains,
+    so the fix is another node, not a retry.
 
-   </details>
+    </details>
 
 6. **Security. Who may set the objective header, and what does a tenant that
    claims priority 10 on everything get?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Anything that can reach the gateway with the header can claim priority 10,
-   and nothing in the lab stops it. The picker reads the header from the
-   request ([`consts.go`][objective-consts]), and the lab sets it from the
-   client. Such a tenant escapes shedding: its requests are not refused at
-   saturation, while honest batch clients get 429. Ordering by priority
-   exists only with `featureGates: ["flowControl"]`, which the lab did not
-   enable, so the lab did not show that the tenant is also served first. The
-   control belongs at the gateway: strip the header from untrusted sources,
-   or set it from the caller's verified identity. This chapter did not test
-   that control.
+    Anything that can reach the gateway with the header can claim priority 10,
+    and nothing in the lab stops it. The picker reads the header from the
+    request ([`consts.go`][objective-consts]), and the lab sets it from the
+    client. Such a tenant escapes shedding: its requests are not refused at
+    saturation, while honest batch clients get 429. Ordering by priority
+    exists only with `featureGates: ["flowControl"]`, which the lab did not
+    enable, so the lab did not show that the tenant is also served first. The
+    control belongs at the gateway: strip the header from untrusted sources,
+    or set it from the caller's verified identity. This chapter did not test
+    that control.
 
-   </details>
+    </details>
 
 ## Further reading
 

@@ -1080,36 +1080,36 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **What does Vault give you over a Sealed-Secret or SOPS-encrypted manifest in Git?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Dynamic, short-lived credentials (Vault generates a one-time DB user on lease creation and revokes it on expiry), centralized rotation without re-encrypting and re-deploying, audit log of every access, fine-grained Vault policies, and the ability to issue credentials *to* Vault itself from cloud KMS for unsealing. SOPS/Sealed-Secrets are encrypted-static-in-Git: rotation means new commits, key management is your problem, and there is no audit beyond `git log`. Use SOPS/Sealed-Secrets for low-churn config (Helm value files, GitOps repos). Use Vault for credentials that should be short-lived.
+    Dynamic, short-lived credentials (Vault generates a one-time DB user on lease creation and revokes it on expiry), centralized rotation without re-encrypting and re-deploying, audit log of every access, fine-grained Vault policies, and the ability to issue credentials *to* Vault itself from cloud KMS for unsealing. SOPS/Sealed-Secrets are encrypted-static-in-Git: rotation means new commits, key management is your problem, and there is no audit beyond `git log`. Use SOPS/Sealed-Secrets for low-churn config (Helm value files, GitOps repos). Use Vault for credentials that should be short-lived.
 
-   </details>
+    </details>
 
 2. **You're rotating the Postgres password via Vault's dynamic database secrets engine. Apps still hold the old password for ~30s after rotation and fail. What's the design fix?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Either (a) wrap DB access in a connection pool that re-fetches credentials on auth failure and retries (the app handles rotation transparently), (b) sync the credential into a Kubernetes Secret via ESO with a `refreshInterval` shorter than the Vault lease, and use a sidecar (e.g. reloader) to bounce the Pod when the Secret changes; this trades availability for simplicity, (c) for env-var consumers that read the password once at startup, mount the secret as a *file* and have the app re-read on signal/timer. The general pattern: rotation strategy must match how the consumer reads the credential, not the other way around.
+    Either (a) wrap DB access in a connection pool that re-fetches credentials on auth failure and retries (the app handles rotation transparently), (b) sync the credential into a Kubernetes Secret via ESO with a `refreshInterval` shorter than the Vault lease, and use a sidecar (e.g. reloader) to bounce the Pod when the Secret changes; this trades availability for simplicity, (c) for env-var consumers that read the password once at startup, mount the secret as a *file* and have the app re-read on signal/timer. The general pattern: rotation strategy must match how the consumer reads the credential, not the other way around.
 
-   </details>
+    </details>
 
 3. **A teammate sets `bound_service_account_names` to `*` on the Vault role, so that new ServiceAccounts work without a change. What is wrong with that, and how would you show it on the cluster?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Every ServiceAccount in the bound namespace can then log in as the role and
-   read the policy's paths, including the database credentials. Show it with a
-   second ServiceAccount: mint its token, run the login, and compare. With the
-   single name bound, the login is refused (section 4). With `*`, it succeeds.
-   The fix is one role per workload identity, each naming its ServiceAccount.
+    Every ServiceAccount in the bound namespace can then log in as the role and
+    read the policy's paths, including the database credentials. Show it with a
+    second ServiceAccount: mint its token, run the login, and compare. With the
+    single name bound, the login is refused (section 4). With `*`, it succeeds.
+    The fix is one role per workload identity, each naming its ServiceAccount.
 
-   </details>
+    </details>
 
 4. **Hands-on: replace the canonical `16-db-credentials.yaml` with an ESO-managed `ExternalSecret` syncing from Vault. Run `kubectl get secret db-credentials -o yaml` before and after. What is byte-identical, and what changed?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Byte-identical: the `data` keys (`POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`) and their values, so the consuming Pods don't notice. Changed: `metadata.labels` gains ESO's ownership labels, `reconcile.external-secrets.io/managed: "true"` and `reconcile.external-secrets.io/created-by`, and the `reconcile.external-secrets.io/data-hash` annotation records the data it wrote. With `creationPolicy: Owner`, ESO removes the Secret when the ExternalSecret is deleted. The point of the additive swap is that no downstream consumer needs to know: `DB_DSN` is the contract, and the contract is preserved.
+    Byte-identical: the `data` keys (`POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`) and their values, so the consuming Pods don't notice. Changed: `metadata.labels` gains ESO's ownership labels, `reconcile.external-secrets.io/managed: "true"` and `reconcile.external-secrets.io/created-by`, and the `reconcile.external-secrets.io/data-hash` annotation records the data it wrote. With `creationPolicy: Owner`, ESO removes the Secret when the ExternalSecret is deleted. The point of the additive swap is that no downstream consumer needs to know: `DB_DSN` is the contract, and the contract is preserved.
 
-   </details>
+    </details>
 
 ## Further reading
 

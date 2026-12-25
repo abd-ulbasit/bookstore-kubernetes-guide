@@ -1653,78 +1653,78 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Explain in two sentences why IRSA is "zero stored secrets": what replaces the AWS access key that lived in a Secret before?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Pod's projected ServiceAccount token (a short-lived, OIDC-signed JWT with the audience `sts.amazonaws.com`) is exchanged at runtime via `sts:AssumeRoleWithWebIdentity` for temporary AWS credentials scoped to the IAM role named by the SA annotation. No static key ever exists: the projected token is refreshed, and STS issues short-lived sessions, one hour by default. The trust relationship is set up once per cluster (the OIDC provider) and once per workload (the role trust policy), then it is keyless.
+    The Pod's projected ServiceAccount token (a short-lived, OIDC-signed JWT with the audience `sts.amazonaws.com`) is exchanged at runtime via `sts:AssumeRoleWithWebIdentity` for temporary AWS credentials scoped to the IAM role named by the SA annotation. No static key ever exists: the projected token is refreshed, and STS issues short-lived sessions, one hour by default. The trust relationship is set up once per cluster (the OIDC provider) and once per workload (the role trust policy), then it is keyless.
 
-   </details>
+    </details>
 
 2. **The `catalog` Pod has a web identity token file and the variables the SDK reads, but its calls fail with an error from STS. What three things do you check?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) Does the trust policy's `sub` condition equal `system:serviceaccount:bookstore:catalog-sa`? A namespace or ServiceAccount typo is the most common cause. (2) Does the `aud` condition equal `sts.amazonaws.com`, the audience the token carries? (3) Is the OIDC provider registered in IAM for this cluster's issuer URL? A cluster recreated without re-registering the issuer fails here. Each one is a denied assume-role call, which is the safe failure: the Pod gets no credentials rather than a broader ones. The AccessDenied message does not name the condition, so compare each one with the token's claims.
+    (1) Does the trust policy's `sub` condition equal `system:serviceaccount:bookstore:catalog-sa`? A namespace or ServiceAccount typo is the most common cause. (2) Does the `aud` condition equal `sts.amazonaws.com`, the audience the token carries? (3) Is the OIDC provider registered in IAM for this cluster's issuer URL? A cluster recreated without re-registering the issuer fails here. Each one is a denied assume-role call, which is the safe failure: the Pod gets no credentials rather than a broader ones. The AccessDenied message does not name the condition, so compare each one with the token's claims.
 
-   </details>
+    </details>
 
 3. **You are migrating from IRSA to EKS Pod Identity. Which guarantees do you keep, and which mechanics change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Kept: per-workload least privilege, no static keys, short-lived credentials, and a boundary per ServiceAccount. Changed: the role needs a new trust for `pods.eks.amazonaws.com`, so the OIDC trust from IRSA is not reused. The association moves to the EKS API and the annotation goes. The node role must allow `eks-auth:AssumeRoleForPodIdentity`. The Pod's variables change: `AWS_CONTAINER_CREDENTIALS_FULL_URI` points at the agent, and the Pod gets a projected token for the Pod Identity audience. Application code is unchanged in both models.
+    Kept: per-workload least privilege, no static keys, short-lived credentials, and a boundary per ServiceAccount. Changed: the role needs a new trust for `pods.eks.amazonaws.com`, so the OIDC trust from IRSA is not reused. The association moves to the EKS API and the annotation goes. The node role must allow `eks-auth:AssumeRoleForPodIdentity`. The Pod's variables change: `AWS_CONTAINER_CREDENTIALS_FULL_URI` points at the agent, and the Pod gets a projected token for the Pod Identity audience. Application code is unchanged in both models.
 
-   </details>
+    </details>
 
 4. **Hands-on, against an AWS account you own: create the IRSA role from 2a, annotate the SA, and check that `aws s3 ls` works from a Pod. Then change the `aud` condition in the trust policy to `wrong-audience`. What do you see?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The Pod still has a token file, and the token is still issued. STS refuses the assume-role call, because the trust condition on `aud` no longer matches the token. The SDK reports AccessDenied for `sts:AssumeRoleWithWebIdentity`, and that message does not name the failed condition. Compare the trust policy's conditions with the token's claims, and read the CloudTrail event for the call. The lesson: the audience is part of the trust contract, not a free string.
+    The Pod still has a token file, and the token is still issued. STS refuses the assume-role call, because the trust condition on `aud` no longer matches the token. The SDK reports AccessDenied for `sts:AssumeRoleWithWebIdentity`, and that message does not name the failed condition. Compare the trust policy's conditions with the token's claims, and read the CloudTrail event for the call. The lesson: the audience is part of the trust contract, not a free string.
 
-   </details>
+    </details>
 
 5. **GKE binds a Google service account to a Kubernetes ServiceAccount with an IAM policy. Why is the Pod-side code simpler than IRSA's?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   With GKE's Google service account method, the SDK asks the GKE metadata server for a token, and the server answers with credentials for the bound identity. With IRSA, the SDK exchanges the projected token itself with STS. Both rest on the same federation idea: the member `PROJECT.svc.id.goog[NS/KSA]` names the cluster's workload identity pool. The difference is who performs the exchange. Workload Identity Federation for GKE goes further and grants the role to the ServiceAccount principal, with no Google service account.
+    With GKE's Google service account method, the SDK asks the GKE metadata server for a token, and the server answers with credentials for the bound identity. With IRSA, the SDK exchanges the projected token itself with STS. Both rest on the same federation idea: the member `PROJECT.svc.id.goog[NS/KSA]` names the cluster's workload identity pool. The difference is who performs the exchange. Workload Identity Federation for GKE goes further and grants the role to the ServiceAccount principal, with no Google service account.
 
-   </details>
+    </details>
 
 6. **A Pod has no IRSA or Pod Identity association, on an EKS node with hop limit 2 and IMDSv1 allowed. What can it reach, and which two settings close it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It can request the node's instance-profile credentials from IMDS. The Pod falls through the SDK's credential chain to the node role, and the hop limit of 2 lets its requests reach IMDS (cited in Further reading). Require IMDSv2 (`--http-tokens required`) and set the hop limit to 1 (`--http-put-response-hop-limit 1`). Either setting alone leaves a path open. The hop limit applies only to the IMDSv2 token (PUT) response, so with IMDSv1 still allowed a Pod's plain GET is answered whatever the hop limit. With IMDSv2 required but hop limit 2, a Pod can still fetch a session token. A Pod on the host network still reaches IMDS, so the `restricted` refusal in Hands-on step 3 has to stay in place.
+    It can request the node's instance-profile credentials from IMDS. The Pod falls through the SDK's credential chain to the node role, and the hop limit of 2 lets its requests reach IMDS (cited in Further reading). Require IMDSv2 (`--http-tokens required`) and set the hop limit to 1 (`--http-put-response-hop-limit 1`). Either setting alone leaves a path open. The hop limit applies only to the IMDSv2 token (PUT) response, so with IMDSv1 still allowed a Pod's plain GET is answered whatever the hop limit. With IMDSv2 required but hop limit 2, a Pod can still fetch a session token. A Pod on the host network still reaches IMDS, so the `restricted` refusal in Hands-on step 3 has to stay in place.
 
-   </details>
+    </details>
 
 7. **A trust condition `repo:octo-org/octo-repo:*` matched a job's token
    yesterday and stops matching today, with no change to the workflow. Why,
    and what should the condition match instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The repository now has the immutable subject, so its `sub` begins with
-   `repo:octo-org@123456/octo-repo@456789:`, and the name glob does not match
-   that string. The lab's immutable payload was denied by the name condition
-   for this reason (2e). The same glob also allowed a recycled name, so the
-   name was never a safe boundary. Match the numeric IDs instead:
-   `repository_id` and `repository_owner_id`, plus a ref or environment. On
-   Azure, the flexible form matches `sub` and `repository_id` in one
-   expression, and Microsoft's immutable-subjects page gives an example.
+    The repository now has the immutable subject, so its `sub` begins with
+    `repo:octo-org@123456/octo-repo@456789:`, and the name glob does not match
+    that string. The lab's immutable payload was denied by the name condition
+    for this reason (2e). The same glob also allowed a recycled name, so the
+    name was never a safe boundary. Match the numeric IDs instead:
+    `repository_id` and `repository_owner_id`, plus a ref or environment. On
+    Azure, the flexible form matches `sub` and `repository_id` in one
+    expression, and Microsoft's immutable-subjects page gives an example.
 
-   </details>
+    </details>
 
 8. **A ServiceAccount is deleted and created again with the same name. What
    changes in its token, and what does a trust that matches only `sub`
    miss?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The `sub` stays `system:serviceaccount:<NS>:<NAME>`. The
-   `kubernetes.io.serviceaccount.uid` claim changes, as the lab's before and
-   after tokens show (2f). A trust that matches `sub` alone accepts both
-   ServiceAccounts, so it cannot tell a reused name from the original. Limit
-   who may create ServiceAccounts in the namespace
-   ([05.01](../05-security/01-authn-authz-rbac.md)). A stronger trust would
-   have to match a claim that changes on recreation. The lab did not test
-   one.
+    The `sub` stays `system:serviceaccount:<NS>:<NAME>`. The
+    `kubernetes.io.serviceaccount.uid` claim changes, as the lab's before and
+    after tokens show (2f). A trust that matches `sub` alone accepts both
+    ServiceAccounts, so it cannot tell a reused name from the original. Limit
+    who may create ServiceAccounts in the namespace
+    ([05.01](../05-security/01-authn-authz-rbac.md)). A stronger trust would
+    have to match a claim that changes on recreation. The lab did not test
+    one.
 
-   </details>
+    </details>
 
 ## Further reading
 

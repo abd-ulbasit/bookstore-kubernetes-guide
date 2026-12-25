@@ -2633,117 +2633,117 @@ Checklist before you trust a GKE setting you read here:
 1. **A `terraform test` run with a `mock_provider` sets a nonsense machine
    type, and all 9 tests still pass. What does that show, and what does it not
    show?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The mock checks the schema and the wiring. It does not ask the cloud
-   whether the value is acceptable, so a value Google would refuse can pass.
-   The run shows that the configuration produces the settings the assertions
-   name. It does not show that the cluster accepts them, or that quota, IAM or
-   an organisation policy allows them.
+    The mock checks the schema and the wiring. It does not ask the cloud
+    whether the value is acceptable, so a value Google would refuse can pass.
+    The run shows that the configuration produces the settings the assertions
+    name. It does not show that the cluster accepts them, or that quota, IAM or
+    an organisation policy allows them.
 
-   </details>
+    </details>
 
 2. **A Deployment and a bare Pod, each with a privileged container, are applied
    to the lab's cluster. Which layer refuses each, and why does the bare Pod
    never reach the policy?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Deployment gets a PodSecurity warning and is refused by the
-   ValidatingAdmissionPolicy. The bare Pod is refused by PodSecurity, which
-   enforces `restricted` on Pods, so the policy never runs. A privileged
-   container that also sets `allowPrivilegeEscalation: false` is refused
-   earlier still, by the API server's own validation. Expect the layer to
-   differ by kind, and test both kinds.
+    The Deployment gets a PodSecurity warning and is refused by the
+    ValidatingAdmissionPolicy. The bare Pod is refused by PodSecurity, which
+    enforces `restricted` on Pods, so the policy never runs. A privileged
+    container that also sets `allowPrivilegeEscalation: false` is refused
+    earlier still, by the API server's own validation. Expect the layer to
+    differ by kind, and test both kinds.
 
-   </details>
+    </details>
 
 3. **The Part 16 README records that the Regular channel creates new clusters
    on 1.36.4-gke.2046003 while 1.37.1-gke.1552000 is available. What do you do
    about it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Treat the default as a starting point, not as the newest version. Choose the
-   version on purpose and record it, as the guide's root does with
-   `min_master_version`, and read the version that is running. The release
-   channels page treats the default version and the auto-upgrade target as two
-   different things ([Part 16][p16]).
+    Treat the default as a starting point, not as the newest version. Choose the
+    version on purpose and record it, as the guide's root does with
+    `min_master_version`, and read the version that is running. The release
+    channels page treats the default version and the auto-upgrade target as two
+    different things ([Part 16][p16]).
 
-   </details>
+    </details>
 
 4. **A "No upgrades" exclusion is in place. Name two things it cannot defer.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Control plane repairs and Compute Engine maintenance. The maintenance page
-   says most repairs ignore windows and exclusions, and that Compute Engine host
-   maintenance is not blocked. The exclusion itself is capped at 90 days.
+    Control plane repairs and Compute Engine maintenance. The maintenance page
+    says most repairs ignore windows and exclusions, and that Compute Engine host
+    maintenance is not blocked. The exclusion itself is capped at 90 days.
 
-   </details>
+    </details>
 
 5. **The Gateway's traffic carries the reserved `ingress` identity. Why does
    the lab add a `CiliumNetworkPolicy` with `fromEntities: ["ingress"]` under a
    default-deny policy?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The default-deny policy admits only what an allow names. Envoy's traffic
-   arrives with the `ingress` identity, not with a Pod label, and a plain
-   NetworkPolicy cannot select that identity. Cilium's page says a default-deny
-   policy affects the Ingress path. The lab ran with the allow in place, and
-   Hubble showed `reserved:ingress -> ui FORWARDED`. It did not run the Gateway
-   without the allow.
+    The default-deny policy admits only what an allow names. Envoy's traffic
+    arrives with the `ingress` identity, not with a Pod label, and a plain
+    NetworkPolicy cannot select that identity. Cilium's page says a default-deny
+    policy affects the Ingress path. The lab ran with the allow in place, and
+    Hubble showed `reserved:ingress -> ui FORWARDED`. It did not run the Gateway
+    without the allow.
 
-   </details>
+    </details>
 
 6. **Hubble shows `DROPPED POLICY_DENIED` for a client in the lab. A GKE cluster
    has network policy logging on. Which record do you search, and what field do
    you filter on?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Hubble shows flows through the relay while they are still in its ring
-   buffer. For a stored record on GKE, search the Cloud Logging `policy-action`
-   log for `jsonPayload.disposition="deny"`. Records appear only where the
-   `NetworkLogging` spec has `log: true`. With `delegate` on, an allow is
-   logged only for a policy that carries the `enable-logging` annotation, and
-   a deny only in a namespace that carries `enable-deny-logging`, as the
-   [policy logging page][netlog] describes.
+    Hubble shows flows through the relay while they are still in its ring
+    buffer. For a stored record on GKE, search the Cloud Logging `policy-action`
+    log for `jsonPayload.disposition="deny"`. Records appear only where the
+    `NetworkLogging` spec has `log: true`. With `delegate` on, an allow is
+    logged only for a policy that carries the `enable-logging` annotation, and
+    a deny only in a namespace that carries `enable-deny-logging`, as the
+    [policy logging page][netlog] describes.
 
-   </details>
+    </details>
 
 7. **A team says Backup for GKE is just a copy of the manifests. What does a
    Backup for GKE backup hold that a manifests-only copy misses, and what
    must exist before a restore?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The volume backup. A backup holds the configuration from the API server and
-   snapshots of the PVCs. The target cluster must already exist and run the
-   agent. Velero in [08.06][c0806] is a different tool with its own bucket, and
-   either one needs a restore drill before you rely on it.
+    The volume backup. A backup holds the configuration from the API server and
+    snapshots of the PVCs. The target cluster must already exist and run the
+    agent. Velero in [08.06][c0806] is a different tool with its own bucket, and
+    either one needs a restore drill before you rely on it.
 
-   </details>
+    </details>
 
 8. **Binary Authorization starts in `DRYRUN_AUDIT_LOG_ONLY`. Why not enforce on
    day one?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Enforcement blocks deploys that lack an attestation. Dry run logs the same
-   decisions without blocking, so you find the gaps while nothing is broken.
-   Break-glass is audited, so an emergency bypass still leaves a trail, and
-   each use is a finding to review.
+    Enforcement blocks deploys that lack an attestation. Dry run logs the same
+    decisions without blocking, so you find the gaps while nothing is broken.
+    Break-glass is audited, so an emergency bypass still leaves a trail, and
+    each use is a finding to review.
 
-   </details>
+    </details>
 
 9. **A cluster has 6 private nodes for a 730-hour month, moves 200 GiB through
    NAT and has 1 external IP. Using the prices on Google's page, what do the
    NAT charges come to that month?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   VM hours: 6 x 730 x $0.0014 = $6.13. Processing: 200 x $0.045 = $9.00.
-   External IP: 1 x 730 x $0.005 = $3.65. The total is $18.78, and the part
-   that does not depend on traffic is $9.78. This is arithmetic on the
-   page's prices as read on 2026-12-21, not a measured bill. It covers NAT
-   charges only. Internet egress from the nodes is billed separately and is not
-   in it.
+    VM hours: 6 x 730 x $0.0014 = $6.13. Processing: 200 x $0.045 = $9.00.
+    External IP: 1 x 730 x $0.005 = $3.65. The total is $18.78, and the part
+    that does not depend on traffic is $9.78. This is arithmetic on the
+    page's prices as read on 2026-12-21, not a measured bill. It covers NAT
+    charges only. Internet egress from the nodes is billed separately and is not
+    in it.
 
-   </details>
+    </details>
 
 10. **How many "No upgrades" exclusions may a cluster have, and what must they
     leave?**

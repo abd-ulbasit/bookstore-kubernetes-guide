@@ -803,32 +803,32 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Verifying an image is a chain of three statements. Name them and explain what breaks if you check only the first two.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) bytes hash to the expected digest, (2) a cosign signature exists over that digest, (3) the signature's certificate identity matches the workflow you trust. Verifying only (1) and (2), but trusting any signing identity, lets *any* GitHub Actions workflow pass. An attacker with a separate org and a public GitHub Actions runner can sign an image with their own OIDC identity, push it to ECR with a name like `bookstore/catalog:dev`, and pass admission because the policy didn't pin the subject to your repo + workflow. The third link is what restricts trust to your own CI; without it, "we use signed images" is theatre.
+    (1) bytes hash to the expected digest, (2) a cosign signature exists over that digest, (3) the signature's certificate identity matches the workflow you trust. Verifying only (1) and (2), but trusting any signing identity, lets *any* GitHub Actions workflow pass. An attacker with a separate org and a public GitHub Actions runner can sign an image with their own OIDC identity, push it to ECR with a name like `bookstore/catalog:dev`, and pass admission because the policy didn't pin the subject to your repo + workflow. The third link is what restricts trust to your own CI; without it, "we use signed images" is theatre.
 
-   </details>
+    </details>
 
 2. **A team copies the rule with `imageReferences: ['*']`, sets it to Enforce and applies it cluster-wide on Monday. Vendor Pods (Prometheus, KEDA, the Vault CSI provider) are denied at create time. What was missed, what does the operator see, and what is the recovery?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Vendor images aren't signed by *your* workflows' OIDC identities. They are signed, if at all, with the vendor's own keys, so every one fails the subject check. The operator sees no `ImagePullBackOff`. The admission webhook refuses the Pod at create time, and the ReplicaSet or DaemonSet records a `FailedCreate` event that carries the webhook's message. The chapter's rule avoids this by matching only the Bookstore ECR path and by moving enforcement one namespace at a time. Recovery: remove the `*` reference, return the rule to Audit, and leave running Pods alone, since admission does not re-check them. Then add a separate rule with each vendor's identity before that vendor's namespace goes to Enforce.
+    Vendor images aren't signed by *your* workflows' OIDC identities. They are signed, if at all, with the vendor's own keys, so every one fails the subject check. The operator sees no `ImagePullBackOff`. The admission webhook refuses the Pod at create time, and the ReplicaSet or DaemonSet records a `FailedCreate` event that carries the webhook's message. The chapter's rule avoids this by matching only the Bookstore ECR path and by moving enforcement one namespace at a time. Recovery: remove the `*` reference, return the rule to Audit, and leave running Pods alone, since admission does not re-check them. Then add a separate rule with each vendor's identity before that vendor's namespace goes to Enforce.
 
-   </details>
+    </details>
 
 3. **What does a provenance statement from `actions/attest-build-provenance` prove that a plain `cosign sign` signature does not?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Plain `cosign sign` proves "this image was signed by *our* CI workflow's OIDC identity". That is useful, but it doesn't constrain *what* the workflow did. A provenance statement captures *who built it, with what source ref, on what builder, with what inputs*. Its predicate is a structured record of the build. Kyverno's `verifyImages` with `attestations:` requires both the signature and the named provenance, raising the bar from "signed by us" to "built by us with these inputs." It does not catch a compromised build job. An attacker who runs code inside the workflow holds the same identity, so can sign and attest arbitrary bytes with a plausible source ref. Provenance tells a reader which workflow and commit built an image. A reusable builder with its own identity would be a stronger record; this chapter does not build one.
+    Plain `cosign sign` proves "this image was signed by *our* CI workflow's OIDC identity". That is useful, but it doesn't constrain *what* the workflow did. A provenance statement captures *who built it, with what source ref, on what builder, with what inputs*. Its predicate is a structured record of the build. Kyverno's `verifyImages` with `attestations:` requires both the signature and the named provenance, raising the bar from "signed by us" to "built by us with these inputs." It does not catch a compromised build job. An attacker who runs code inside the workflow holds the same identity, so can sign and attest arbitrary bytes with a plausible source ref. Provenance tells a reader which workflow and commit built an image. A reusable builder with its own identity would be a stronger record; this chapter does not build one.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: in your CI, give an image the pipeline already signed a second tag (the same digest under a new name). Under the stage-1 rule, what happens to a Pod that references the new tag, and why?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Admission succeeds. The signature is bound to the *digest*, not the tag: re-tagging doesn't change the digest, so the existing signature still applies. This is why the chapter argues for **digest pinning** in Deployments rather than tags. A pod that references `bookstore/catalog:v1` resolves to a digest at admission time, then verifyImages checks the signature against that digest; a tag-overwrite attacker could push a different image to `v1`, but the signature for the new bytes wouldn't exist, and verification fails. Tags are unreliable identifiers; digests are the only thing the chain of three statements can verify against.
+    Admission succeeds. The signature is bound to the *digest*, not the tag: re-tagging doesn't change the digest, so the existing signature still applies. This is why the chapter argues for **digest pinning** in Deployments rather than tags. A pod that references `bookstore/catalog:v1` resolves to a digest at admission time, then verifyImages checks the signature against that digest; a tag-overwrite attacker could push a different image to `v1`, but the signature for the new bytes wouldn't exist, and verification fails. Tags are unreliable identifiers; digests are the only thing the chain of three statements can verify against.
 
-   </details>
+    </details>
 
 ## Further reading
 

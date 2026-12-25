@@ -3364,168 +3364,168 @@ Five checks, in order, before you blame the data path:
 
 1. **A ClusterIP packet from a Pod goes through which chains, and what makes
    the endpoint choice random?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   In iptables mode the first packet goes through `KUBE-SERVICES`, then a
-   `KUBE-SVC-<hash>` chain for the Service, then a `KUBE-SEP-<hash>` chain for
-   the chosen endpoint, which DNATs it to the Pod IP and port. The `KUBE-SVC`
-   chain picks the endpoint at random, with `statistic` rules whose
-   probabilities are one third, then one half, then the unconditional last
-   rule (step 4). Each node's kube-proxy makes its own choice, because the
-   kube-proxy Pods on different nodes do not share state. Conntrack holds the
-   result, so later packets of the flow skip the rules.
+    In iptables mode the first packet goes through `KUBE-SERVICES`, then a
+    `KUBE-SVC-<hash>` chain for the Service, then a `KUBE-SEP-<hash>` chain for
+    the chosen endpoint, which DNATs it to the Pod IP and port. The `KUBE-SVC`
+    chain picks the endpoint at random, with `statistic` rules whose
+    probabilities are one third, then one half, then the unconditional last
+    rule (step 4). Each node's kube-proxy makes its own choice, because the
+    kube-proxy Pods on different nodes do not share state. Conntrack holds the
+    result, so later packets of the flow skip the rules.
 
-   </details>
+    </details>
 
 2. **An endpoint shows `ready=false`, `serving=true`, `terminating=true`. When
    may kube-proxy use it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `ready` is a shortcut for serving and not terminating, so this endpoint is
-   not ready because it is terminating. kube-proxy normally ignores terminating
-   endpoints. It may use a serving and terminating endpoint only when no
-   ready endpoint exists. With a Local traffic policy and only terminating
-   local endpoints, kube-proxy uses them, so a node can drain its traffic. The
-   condition is set by the EndpointSlice, and kube-proxy reads it there.
+    `ready` is a shortcut for serving and not terminating, so this endpoint is
+    not ready because it is terminating. kube-proxy normally ignores terminating
+    endpoints. It may use a serving and terminating endpoint only when no
+    ready endpoint exists. With a Local traffic policy and only terminating
+    local endpoints, kube-proxy uses them, so a node can drain its traffic. The
+    condition is set by the EndpointSlice, and kube-proxy reads it there.
 
-   </details>
+    </details>
 
 3. **A Local NodePort returns nothing on one node and 200 on another. What
    happened?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   With `externalTrafficPolicy: Local`, the node that gets the request must
-   have a ready endpoint of its own. If it has none, the packets are dropped,
-   which is why the request returns nothing. The other node has a local
-   endpoint, so it answers 200. The lab ran this deliberately (step 7a). The
-   health check port of the Service answered 503 on the node with no endpoint
-   and 200 on the other, and that is what a load balancer reads to stop
-   sending traffic to the empty node. The fix is to spread the endpoints
-   across the nodes that receive traffic, not to switch the policy to `Cluster`
-   without knowing why you need the client IP.
+    With `externalTrafficPolicy: Local`, the node that gets the request must
+    have a ready endpoint of its own. If it has none, the packets are dropped,
+    which is why the request returns nothing. The other node has a local
+    endpoint, so it answers 200. The lab ran this deliberately (step 7a). The
+    health check port of the Service answered 503 on the node with no endpoint
+    and 200 on the other, and that is what a load balancer reads to stop
+    sending traffic to the empty node. The fix is to spread the endpoints
+    across the nodes that receive traffic, not to switch the policy to `Cluster`
+    without knowing why you need the client IP.
 
-   </details>
+    </details>
 
 4. **`insert_failed` rises on a node, and a teammate wants to fill the table
    on kind to reproduce it. What does `insert_failed` tell you, what do you
    read next, and why not do it on kind?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `insert_failed` counts inserts into the table that failed. In the kernel
-   source that is an equal entry already present that the kernel cannot
-   resolve, because of a race, or an entry that is already dying, so a full
-   table is only one possible cause. A too-long hash chain counts under
-   `chaintoolong`, and on some kernel versions under `insert_failed` as well.
-   Read `nf_conntrack_count` against `nf_conntrack_max`, then `drop` and
-   `early_drop` in `conntrack -S`, and the kernel log for `table full`. Do not
-   reproduce it on kind. The limit is global and cannot be lowered per node,
-   and a flood competes for the hash and memory that all nodes share, so it
-   is a large and risky test. The count and the drops are per network
-   namespace, so the flooded node would lose its own new flows. The lab read
-   the counters in step 8 and left the table alone.
+    `insert_failed` counts inserts into the table that failed. In the kernel
+    source that is an equal entry already present that the kernel cannot
+    resolve, because of a race, or an entry that is already dying, so a full
+    table is only one possible cause. A too-long hash chain counts under
+    `chaintoolong`, and on some kernel versions under `insert_failed` as well.
+    Read `nf_conntrack_count` against `nf_conntrack_max`, then `drop` and
+    `early_drop` in `conntrack -S`, and the kernel log for `table full`. Do not
+    reproduce it on kind. The limit is global and cannot be lowered per node,
+    and a flood competes for the hash and memory that all nodes share, so it
+    is a large and risky test. The count and the drops are per network
+    namespace, so the flooded node would lose its own new flows. The lab read
+    the counters in step 8 and left the table alone.
 
-   </details>
+    </details>
 
 5. **Small requests work and large ones hang. Which two commands do you run,
    and which three fixes do you apply, in what order?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Run the small and large requests with a timeout, then run a DF ping sweep to
-   find the largest payload that gets a reply. In the lab the small request
-   returned 200 and the large one timed out:
+    Run the small and large requests with a timeout, then run a DF ping sweep to
+    find the largest payload that gets a reply. In the lab the small request
+    returned 200 and the large one timed out:
 
-   ```bash
-   kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 -o /dev/null -w 'small %{http_code}, %{size_download} bytes\n' http://web/hostname
-   kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 -o /dev/null -w 'large %{http_code}, %{size_download} bytes\n' "http://web/echo?msg=$BIG"; echo "exit=$?"
-   ```
+    ```bash
+    kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 -o /dev/null -w 'small %{http_code}, %{size_download} bytes\n' http://web/hostname
+    kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 -o /dev/null -w 'large %{http_code}, %{size_download} bytes\n' "http://web/echo?msg=$BIG"; echo "exit=$?"
+    ```
 
-   <!-- gate: output -->
-   ```text
-   small 200, 20 bytes
-   large 000, 0 bytes
-   command terminated with exit code 28
-   exit=28
-   ```
+    <!-- gate: output -->
+    ```text
+    small 200, 20 bytes
+    large 000, 0 bytes
+    command terminated with exit code 28
+    exit=28
+    ```
 
-   The DF sweep uses `ping -M do` at several sizes. The payloads 1472, 1400
-   and 1373 got no reply, and 1372 did. The 1372 line is left out here only to
-   keep the answer short. Step 10c shows it in full.
+    The DF sweep uses `ping -M do` at several sizes. The payloads 1472, 1400
+    and 1373 got no reply, and 1372 did. The 1372 line is left out here only to
+    keep the answer short. Step 10c shows it in full.
 
-   ```bash
-   for s in 1472 1400 1372 1373; do printf 'payload %s: ' $s; kubectl -n p02-07-app exec deploy/probe-wk -- ping -M do -c 1 -W 2 -s $s $CPIP 2>&1 | grep -E 'received|bytes from' | tr '\n' ' '; echo; done
-   ```
+    ```bash
+    for s in 1472 1400 1372 1373; do printf 'payload %s: ' $s; kubectl -n p02-07-app exec deploy/probe-wk -- ping -M do -c 1 -W 2 -s $s $CPIP 2>&1 | grep -E 'received|bytes from' | tr '\n' ' '; echo; done
+    ```
 
-   <!-- gate: output -->
-   ```text
-   payload 1472: 1 packets transmitted, 0 received, 100% packet loss, time 0ms
-   payload 1400: 1 packets transmitted, 0 received, 100% packet loss, time 0ms
-   # ...
-   payload 1373: 1 packets transmitted, 0 received, 100% packet loss, time 0ms
-   ```
+    <!-- gate: output -->
+    ```text
+    payload 1472: 1 packets transmitted, 0 received, 100% packet loss, time 0ms
+    payload 1400: 1 packets transmitted, 0 received, 100% packet loss, time 0ms
+    # ...
+    payload 1373: 1 packets transmitted, 0 received, 100% packet loss, time 0ms
+    ```
 
-   The fixes, in order of preference. First, make the MTU the same on both
-   ends of the path, which is step 10g. Second, let the ICMP "fragmentation
-   needed" messages through, so the server learns the path MTU and resends
-   smaller segments (step 10f). Third, clamp the MSS of the SYN, which is a
-   stop-gap that covers only TCP crossing the node that has the rule (step
-   10e). All three worked in the lab. The order is this chapter's judgement,
-   not an upstream ranking.
+    The fixes, in order of preference. First, make the MTU the same on both
+    ends of the path, which is step 10g. Second, let the ICMP "fragmentation
+    needed" messages through, so the server learns the path MTU and resends
+    smaller segments (step 10f). Third, clamp the MSS of the SYN, which is a
+    stop-gap that covers only TCP crossing the node that has the rule (step
+    10e). All three worked in the lab. The order is this chapter's judgement,
+    not an upstream ranking.
 
-   </details>
+    </details>
 
 6. **Security: why does `restricted` refuse a tcpdump ephemeral container, and
    what is the least-privilege capture path?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `restricted` requires the container to drop ALL capabilities, and it allows
-   only `NET_BIND_SERVICE` to be added back. It also requires
-   `allowPrivilegeEscalation: false`. A tcpdump debug container needs `NET_RAW`,
-   and the debug profile the lab tried adds network privileges, so the API
-   refuses the container. The refusal is the control working, not a bug.
+    `restricted` requires the container to drop ALL capabilities, and it allows
+    only `NET_BIND_SERVICE` to be added back. It also requires
+    `allowPrivilegeEscalation: false`. A tcpdump debug container needs `NET_RAW`,
+    and the debug profile the lab tried adds network privileges, so the API
+    refuses the container. The refusal is the control working, not a bug.
 
-   The least-privilege path runs the capture beside the Pod, in the same
-   network namespace, from the node. The lab did this with a capture container
-   that drops ALL and adds back only what tcpdump needs. It added `NET_RAW`
-   with `SETUID` and `SETGID`, so the capture never runs with a broad profile.
-   If the team needs a capture Pod in a namespace, record that namespace as an
-   exception with a reason and an expiry, as [05.02][ch-05-02-exceptions]
-   describes.
+    The least-privilege path runs the capture beside the Pod, in the same
+    network namespace, from the node. The lab did this with a capture container
+    that drops ALL and adds back only what tcpdump needs. It added `NET_RAW`
+    with `SETUID` and `SETGID`, so the capture never runs with a broad profile.
+    If the team needs a capture Pod in a namespace, record that namespace as an
+    exception with a reason and an expiry, as [05.02][ch-05-02-exceptions]
+    describes.
 
-   </details>
+    </details>
 
 7. **You deleted a Cilium kind cluster. What do you check on the host?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Check that no Cilium socket programs remain on the host cgroups, that no
-   Cilium network devices remain, and that no node containers remain. The lab
-   ran these checks after deleting the cluster. All four counts were zero:
+    Check that no Cilium socket programs remain on the host cgroups, that no
+    Cilium network devices remain, and that no node containers remain. The lab
+    ran these checks after deleting the cluster. All four counts were zero:
 
-   <!-- gate: output -->
-   ```text
-   programs under the old node's cgroup:                 0
-   Cilium socket programs attached on the host:          0
-   Cilium network devices on the host:                   0
-   node containers left:                                 0
-   ```
+    <!-- gate: output -->
+    ```text
+    programs under the old node's cgroup:                 0
+    Cilium socket programs attached on the host:          0
+    Cilium network devices on the host:                   0
+    node containers left:                                 0
+    ```
 
-   The socket-program check matters most, because a stale program can route
-   API-server requests to a container that no longer exists. If a count is not
-   zero, do not start the next cluster on this host until you know why. The
-   Cilium docs say that recreating the cluster and reinstalling detaches stale
-   programs.
+    The socket-program check matters most, because a stale program can route
+    API-server requests to a container that no longer exists. If a count is not
+    zero, do not start the next cluster on this host until you know why. The
+    Cilium docs say that recreating the cluster and reinstalling detaches stale
+    programs.
 
-   </details>
+    </details>
 
 8. **Optional. Which IPVS removal source is newer, and what does it say?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The ipvs removal post, dated 2026-11-16, is the newer statement. It says SIG
-   Network plans to remove ipvs in Kubernetes 1.40. The kube-proxy docs page,
-   checked on 2026-12-12, still says disabled by default from v1.40 and removed
-   in v1.43. Plan around the post's date, and recheck the docs page before you
-   commit to a date.
+    The ipvs removal post, dated 2026-11-16, is the newer statement. It says SIG
+    Network plans to remove ipvs in Kubernetes 1.40. The kube-proxy docs page,
+    checked on 2026-12-12, still says disabled by default from v1.40 and removed
+    in v1.43. Plan around the post's date, and recheck the docs page before you
+    commit to a date.
 
-   </details>
+    </details>
 
 ## Further reading
 

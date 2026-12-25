@@ -803,46 +803,46 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **What is the "steady-state hypothesis" and why is it the first step of a chaos experiment, not the last?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The steady-state hypothesis is a falsifiable statement about system behavior under normal conditions, expressed as observable metrics: e.g. "storefront p99 latency stays under 250ms and error rate under 0.5% when measured over a 5-min window." It is the *first* step because without it you can't tell whether the chaos experiment broke anything; you'd be just kicking the system and seeing what falls over. A steady-state hypothesis lets you (a) abort the experiment if the metric breaches, (b) declare success/failure deterministically, (c) regress the result over time as the system evolves.
+    The steady-state hypothesis is a falsifiable statement about system behavior under normal conditions, expressed as observable metrics: e.g. "storefront p99 latency stays under 250ms and error rate under 0.5% when measured over a 5-min window." It is the *first* step because without it you can't tell whether the chaos experiment broke anything; you'd be just kicking the system and seeing what falls over. A steady-state hypothesis lets you (a) abort the experiment if the metric breaches, (b) declare success/failure deterministically, (c) regress the result over time as the system evolves.
 
-   </details>
+    </details>
 
 2. **You run a pod-kill experiment against `catalog` and the storefront 99th-percentile latency jumps from 200ms to 4s, then recovers in 30s. What is happening, and what would you change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   When the Pod is killed, its IP is briefly still in the Service Endpoints (kube-proxy hasn't reconciled yet), so calls to `catalog` go to a dead Pod and hang until the client's timeout fires. The 30s recovery is "kube-proxy notices, removes the endpoint, traffic flows to healthy Pods." Fix: (a) add a `preStop` hook of 5-10s + `terminationGracePeriodSeconds` to let the Pod stop accepting new connections while still draining in-flight; (b) tune the client's connect/read timeouts shorter (4s is too long); (c) use the mesh's outlier detection to eject the bad endpoint within ~1s. The experiment is doing its job by surfacing all three issues.
+    When the Pod is killed, its IP is briefly still in the Service Endpoints (kube-proxy hasn't reconciled yet), so calls to `catalog` go to a dead Pod and hang until the client's timeout fires. The 30s recovery is "kube-proxy notices, removes the endpoint, traffic flows to healthy Pods." Fix: (a) add a `preStop` hook of 5-10s + `terminationGracePeriodSeconds` to let the Pod stop accepting new connections while still draining in-flight; (b) tune the client's connect/read timeouts shorter (4s is too long); (c) use the mesh's outlier detection to eject the bad endpoint within ~1s. The experiment is doing its job by surfacing all three issues.
 
-   </details>
+    </details>
 
 3. **You scope a Chaos Mesh `PodChaos` with selector `app=catalog`. A teammate adds `app=catalog` as a label on a different team's Pod. What goes wrong, and what's the discipline that prevents it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The experiment acts on every Pod that matches its selector in the namespaces the selector names. A label is not a namespace, and a label selector does not isolate anything, so the other team's Pod is a target when it sits in a covered namespace. The discipline: (a) name the namespace in `selector.namespaces` and keep the target namespace to the workloads under test; (b) use a chaos-specific label, such as `chaos.target=catalog`, rather than reusing an application label; (c) list the matches with `kubectl get pods -n <NS> -l <selector>` before the experiment runs. In this chapter the controller's RBAC also stops it from deleting a Pod outside `bookstore`, so a mistake in one namespace does not reach another.
+    The experiment acts on every Pod that matches its selector in the namespaces the selector names. A label is not a namespace, and a label selector does not isolate anything, so the other team's Pod is a target when it sits in a covered namespace. The discipline: (a) name the namespace in `selector.namespaces` and keep the target namespace to the workloads under test; (b) use a chaos-specific label, such as `chaos.target=catalog`, rather than reusing an application label; (c) list the matches with `kubectl get pods -n <NS> -l <selector>` before the experiment runs. In this chapter the controller's RBAC also stops it from deleting a Pod outside `bookstore`, so a mistake in one namespace does not reach another.
 
-   </details>
+    </details>
 
 4. **Your chaos CI gate runs pod-kill on `catalog` every PR. The CI fails 10% of the time intermittently: sometimes the SLO breaches, sometimes not. What's the right response?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Intermittent failure is a *signal*, not a flake; the system is at the edge of meeting its SLO under failure. Options: (a) reduce the chaos intensity (single Pod kill, not all Pods) and tighten the gate; (b) keep the chaos and treat the failures as findings: file each one as a reliability bug; (c) loosen the SLO if the chaos is unrealistic (you'd never kill all `catalog` Pods in production at once). The wrong response is "mark flaky and retry"; that masks the signal. Use the variability to tune PDBs, HPA cooldown, preStop, and connection-pool retries.
+    Intermittent failure is a *signal*, not a flake; the system is at the edge of meeting its SLO under failure. Options: (a) reduce the chaos intensity (single Pod kill, not all Pods) and tighten the gate; (b) keep the chaos and treat the failures as findings: file each one as a reliability bug; (c) loosen the SLO if the chaos is unrealistic (you'd never kill all `catalog` Pods in production at once). The wrong response is "mark flaky and retry"; that masks the signal. Use the variability to tune PDBs, HPA cooldown, preStop, and connection-pool retries.
 
-   </details>
+    </details>
 
 5. **Hands-on: design a "network latency" chaos experiment that adds 200ms latency on egress from the `catalog` Pods only (not ingress). What change in `storefront` behavior do you expect, and what happens to your storefront SLO?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   `catalog` outbound calls (to Postgres) take 200ms longer; `catalog` request latency increases by ~200ms per upstream round-trip; storefront's calls to `catalog` increase by the same amount. If storefront's SLO is p99 < 500ms and its baseline is 200ms, the experiment pushes p99 to ~400ms, within budget. If the SLO is p99 < 250ms, you'll breach. The experiment exposes the layered nature of latency budgets: every downstream sensitivity compounds. The mesh's request-timeout setting is a hard upper bound. Make sure it's looser than your SLO target plus expected variance.
+    `catalog` outbound calls (to Postgres) take 200ms longer; `catalog` request latency increases by ~200ms per upstream round-trip; storefront's calls to `catalog` increase by the same amount. If storefront's SLO is p99 < 500ms and its baseline is 200ms, the experiment pushes p99 to ~400ms, within budget. If the SLO is p99 < 250ms, you'll breach. The experiment exposes the layered nature of latency budgets: every downstream sensitivity compounds. The mesh's request-timeout setting is a hard upper bound. Make sure it's looser than your SLO target plus expected variance.
 
-   </details>
+    </details>
 
 6. **The controller is namespace-scoped to `bookstore`, yet its Role can read and patch Secrets there. Why does the chapter accept that, and what changes about where you put the target?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The controller must read and patch Pods in its target namespace, so the chart's ClusterRole for that namespace grants those verbs together with `secrets` and `configmaps`, bound there by a RoleBinding. Namespace scoping limits where the rights apply, not which kinds of object they cover. A compromised controller can therefore read or change the Bookstore's Secrets, including the database credentials. The chapter accepts this because the chart needs it and the scope confines it. The fix is operational: keep only the workloads under test in the target namespace, and keep other systems' secrets elsewhere. A wider target widens that exposure, so the target namespace belongs in each experiment's blast radius.
+    The controller must read and patch Pods in its target namespace, so the chart's ClusterRole for that namespace grants those verbs together with `secrets` and `configmaps`, bound there by a RoleBinding. Namespace scoping limits where the rights apply, not which kinds of object they cover. A compromised controller can therefore read or change the Bookstore's Secrets, including the database credentials. The chapter accepts this because the chart needs it and the scope confines it. The fix is operational: keep only the workloads under test in the target namespace, and keep other systems' secrets elsewhere. A wider target widens that exposure, so the target namespace belongs in each experiment's blast radius.
 
-   </details>
+    </details>
 
 ## Further reading
 

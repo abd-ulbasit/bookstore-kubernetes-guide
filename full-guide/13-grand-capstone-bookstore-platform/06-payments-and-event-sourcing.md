@@ -1998,133 +1998,133 @@ spec:
 
 1. **What does the transactional outbox pattern solve that "write to DB then
    publish to Kafka" does not?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The dual-write problem: if the app commits the DB write and then crashes
-   before publishing to Kafka, the event is lost, and DB and Kafka are out of
-   sync. With the outbox, the app commits *both* the business state and the
-   outbox row in one Postgres transaction. A separate process (Debezium
-   reading the WAL, or a poller that uses `SELECT ... FOR UPDATE SKIP LOCKED`)
-   reads the outbox table and publishes to Kafka. Even if the publisher
-   crashes, the row stays in the outbox and gets published on restart. The
-   atomicity is on the Postgres side; Kafka is downstream and at-least-once.
-   Idempotent consumers handle the duplicates.
+    The dual-write problem: if the app commits the DB write and then crashes
+    before publishing to Kafka, the event is lost, and DB and Kafka are out of
+    sync. With the outbox, the app commits *both* the business state and the
+    outbox row in one Postgres transaction. A separate process (Debezium
+    reading the WAL, or a poller that uses `SELECT ... FOR UPDATE SKIP LOCKED`)
+    reads the outbox table and publishes to Kafka. Even if the publisher
+    crashes, the row stays in the outbox and gets published on restart. The
+    atomicity is on the Postgres side; Kafka is downstream and at-least-once.
+    Idempotent consumers handle the duplicates.
 
-   </details>
+    </details>
 
 2. **Your payments-worker processes order X, calls Stripe, charges the
    customer, then crashes before writing "paid" to the DB. On restart, it
    processes order X again. What stops the customer being charged twice?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Two things, one for each window. Within 24 hours, the Stripe
-   `Idempotency-Key` (the outbox `event_id`) makes Stripe return the original
-   response. The retry gets the same charge, and no second one is created.
-   Beyond that window, the `payments` table answers: a row for the event means
-   the worker reuses the stored payment intent and makes no call. The
-   discipline is the same in both cases: every external side effect carries a
-   key derived from the originating event, and the key is stable across
-   retries. Without it, every retry is a new charge.
+    Two things, one for each window. Within 24 hours, the Stripe
+    `Idempotency-Key` (the outbox `event_id`) makes Stripe return the original
+    response. The retry gets the same charge, and no second one is created.
+    Beyond that window, the `payments` table answers: a row for the event means
+    the worker reuses the stored payment intent and makes no call. The
+    discipline is the same in both cases: every external side effect carries a
+    key derived from the originating event, and the key is stable across
+    retries. Without it, every retry is a new charge.
 
-   </details>
+    </details>
 
 3. **A teammate proposes verifying Stripe webhooks by checking the source IP.
    Why is this insufficient?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   IPs can be spoofed in some attack models, IPs change without notice (Stripe
-   doesn't commit to a fixed IP range), and a NAT or proxy in your network may
-   rewrite the source IP. The right verification is the `Stripe-Signature`
-   header: HMAC-SHA256 of the request body with the webhook signing secret.
-   The receiver recomputes the HMAC and constant-time-compares. This proves
-   the message came from Stripe and wasn't tampered with in flight. The
-   signing secret comes from Vault through ESO and rotates independently. IP
-   allowlists are defense in depth at the network layer (an Istio
-   AuthorizationPolicy), not a substitute for signature verification.
+    IPs can be spoofed in some attack models, IPs change without notice (Stripe
+    doesn't commit to a fixed IP range), and a NAT or proxy in your network may
+    rewrite the source IP. The right verification is the `Stripe-Signature`
+    header: HMAC-SHA256 of the request body with the webhook signing secret.
+    The receiver recomputes the HMAC and constant-time-compares. This proves
+    the message came from Stripe and wasn't tampered with in flight. The
+    signing secret comes from Vault through ESO and rotates independently. IP
+    allowlists are defense in depth at the network layer (an Istio
+    AuthorizationPolicy), not a substitute for signature verification.
 
-   </details>
+    </details>
 
 4. **The saga: order placed, then payment declined, then compensation. Walk
    through the events.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) The outbox row for `OrderPlaced` commits with the order, and the
-   publisher sends it to `orders.placed`. (2) `payments-worker` consumes it
-   and asks the gateway to charge with the order's `event_id` as the key. (3)
-   Stripe declines the card, and the gateway answers 402. (4) The worker
-   treats 402 as final and publishes the outcome to `payments.failed`, then
-   commits. (5) In production, the orders-service consumes `payments.failed`
-   and cancels the order in one local transaction, writing an `OrderCancelled`
-   outbox row. (6) The inventory service consumes `OrderCancelled` and
-   releases the held stock. Each step is local state plus a local event. The
-   saga is the sequence, not a distributed transaction. Compensation means
-   "did partial work, now undo it with another event", because there is no
-   distributed transaction to roll back.
+    (1) The outbox row for `OrderPlaced` commits with the order, and the
+    publisher sends it to `orders.placed`. (2) `payments-worker` consumes it
+    and asks the gateway to charge with the order's `event_id` as the key. (3)
+    Stripe declines the card, and the gateway answers 402. (4) The worker
+    treats 402 as final and publishes the outcome to `payments.failed`, then
+    commits. (5) In production, the orders-service consumes `payments.failed`
+    and cancels the order in one local transaction, writing an `OrderCancelled`
+    outbox row. (6) The inventory service consumes `OrderCancelled` and
+    releases the held stock. Each step is local state plus a local event. The
+    saga is the sequence, not a distributed transaction. Compensation means
+    "did partial work, now undo it with another event", because there is no
+    distributed transaction to roll back.
 
-   </details>
+    </details>
 
 5. **Hands-on: stop the `payments-worker` Pod mid-charge, after Stripe has
    charged but before the `payments` row is written. Restart the Pod. What
    happens?**
-   <details><summary>Expected behaviour, from the code in
-   payments.go</summary>
+    <details><summary>Expected behaviour, from the code in
+    payments.go</summary>
 
-   This chapter's lab does not run the worker, so this is the expected
-   behaviour, read from `payments.go`. The consumer group redelivers the
-   in-flight message, because it was never committed. `chargeOnce` finds no
-   `payments` row, since the crash came before the insert, and calls the
-   gateway with the same `event_id`. Inside the 24-hour window, Stripe returns
-   the first charge, so no second charge is made. The worker inserts the row,
-   publishes the outcome, and commits. The customer is charged once. If the
-   crash came after the insert, the row exists, and the worker makes no call
-   at all. Either way the outcome is one charge and one completion event.
+    This chapter's lab does not run the worker, so this is the expected
+    behaviour, read from `payments.go`. The consumer group redelivers the
+    in-flight message, because it was never committed. `chargeOnce` finds no
+    `payments` row, since the crash came before the insert, and calls the
+    gateway with the same `event_id`. Inside the 24-hour window, Stripe returns
+    the first charge, so no second charge is made. The worker inserts the row,
+    publishes the outcome, and commits. The customer is charged once. If the
+    crash came after the insert, the row exists, and the worker makes no call
+    at all. Either way the outcome is one charge and one completion event.
 
-   </details>
+    </details>
 
 6. **A producer runs with `acks=1`. Every send returns success, and after the
    leader is killed the topic is missing some of those records. What
    happened, and what do you change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The leader acknowledged each record after its own write, before any
-   follower had copied it. When the leader died, the new leader came from a
-   replica that never held the tail. Step 8h shows 1145 of the 2000
-   acknowledged records gone in the recorded run. Change the producer to
-   `acks=all`, keep idempotence on, and keep `min.insync.replicas` at 2 or
-   more. Step 8i shows the same kill with nothing lost. The cost is latency:
-   the producer waits for the followers. In step 8i the 2000 records took
-   23.5 s, against 4.0 s.
+    The leader acknowledged each record after its own write, before any
+    follower had copied it. When the leader died, the new leader came from a
+    replica that never held the tail. Step 8h shows 1145 of the 2000
+    acknowledged records gone in the recorded run. Change the producer to
+    `acks=all`, keep idempotence on, and keep `min.insync.replicas` at 2 or
+    more. Step 8i shows the same kill with nothing lost. The cost is latency:
+    the producer waits for the followers. In step 8i the 2000 records took
+    23.5 s, against 4.0 s.
 
-   </details>
+    </details>
 
 7. **Three combined nodes, and two of them stop. What refuses writes, and what
    else is lost?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   With `min.insync.replicas` at 2 or 3, the one broker left in the ISR refuses
-   `acks=all` writes with NOT_ENOUGH_REPLICAS (step 8j). The stop also costs
-   the controller quorum. The survivor logs transitions to UnattachedState and
-   ProspectiveState, so no metadata change, such as a leader election, can
-   commit until a second node returns. The two stops in step 8j were graceful.
-   A crash with no grace period would leave the dead brokers in the ISR until
-   `replica.lag.time.max.ms` passes or the controller fences them.
+    With `min.insync.replicas` at 2 or 3, the one broker left in the ISR refuses
+    `acks=all` writes with NOT_ENOUGH_REPLICAS (step 8j). The stop also costs
+    the controller quorum. The survivor logs transitions to UnattachedState and
+    ProspectiveState, so no metadata change, such as a leader election, can
+    commit until a second node returns. The two stops in step 8j were graceful.
+    A crash with no grace period would leave the dead brokers in the ISR until
+    `replica.lag.time.max.ms` passes or the controller fences them.
 
-   </details>
+    </details>
 
 8. **Why does the `ON CONFLICT DO NOTHING` insert belong in the same
    transaction as the effect, and not in a separate step after it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The offset commit is a separate system, so it cannot make the key and the
-   effect atomic with each other. Put them in one transaction, and the row
-   exists exactly when the effect does. A replay then sees the key and writes
-   nothing. Step 8k shows the cost of having no key: the plain ledger holds
-   2380 rows for 2000 events and the keyed ledger holds 2000. The lab did not
-   run the separate-step order. The argument that a crash between the effect
-   and a later key write replays and charges again is reasoning, not a
-   recorded result.
+    The offset commit is a separate system, so it cannot make the key and the
+    effect atomic with each other. Put them in one transaction, and the row
+    exists exactly when the effect does. A replay then sees the key and writes
+    nothing. Step 8k shows the cost of having no key: the plain ledger holds
+    2380 rows for 2000 events and the keyed ledger holds 2000. The lab did not
+    run the separate-step order. The argument that a crash between the effect
+    and a later key write replays and charges again is reasoning, not a
+    recorded result.
 
-   </details>
+    </details>
 
 ## Further reading
 

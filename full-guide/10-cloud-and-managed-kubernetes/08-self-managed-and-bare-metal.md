@@ -3773,7 +3773,7 @@ it. Questions 2, 4, 5 and 10 cover security.
 **1. A Service of type `LoadBalancer` sits at `<pending>` on kind. What does
 MetalLB add, and why does a second Service stay pending in this lab?**
 
-<details><summary>Show answer</summary>
+<details markdown="1"><summary>Show answer</summary>
 
 MetalLB adds a controller that assigns addresses from a pool, and a speaker
 that announces each assigned address on the network. On kind nothing
@@ -3816,7 +3816,7 @@ for what `type: LoadBalancer` expects from a provider.
 **2. Why does `p10-08-metallb` carry `enforce` at `privileged` while `audit`
 and `warn` are `restricted`, and what does the controller need? (security)**
 
-<details><summary>Show answer</summary>
+<details markdown="1"><summary>Show answer</summary>
 
 The speaker is the part that needs elevated permission. In the dry run in
 step 4 the speaker's pod spec failed `restricted` four ways: host networking
@@ -3847,7 +3847,7 @@ registry habit is in
 **3. In layer 2 mode, how many nodes announce an address? What did step 11
 prove, and what can the one-node lab not show?**
 
-<details><summary>Show answer</summary>
+<details markdown="1"><summary>Show answer</summary>
 
 One node announces each address. MetalLB's
 [L2 configuration
@@ -3889,7 +3889,7 @@ belong to Cilium, not MetalLB, and they should not be read across.
 **4. A Talos node has no SSH and no shell. How do you run it, and what stops
 a caller with no client certificate? (security)**
 
-<details><summary>Show answer</summary>
+<details markdown="1"><summary>Show answer</summary>
 
 Talos is managed through a gRPC API, and `talosctl` is the client for it. It
 names the node with `-n` and the endpoint with `-e`, and it authenticates with
@@ -3935,7 +3935,7 @@ describes Talos as managed by a single, declarative gRPC API.
 **5. Why did the first Pod Security patch fail validation, and why did a
 later patch that validated still break the cluster? (security)**
 
-<details><summary>Show answer</summary>
+<details markdown="1"><summary>Show answer</summary>
 
 On Talos 1.14 the Pod Security default lives in a `KubeAdmissionControlConfig`
 document. Step 21 reads it back as the `admissioncontrolconfigs` resource. The
@@ -3966,7 +3966,7 @@ this patch.
 **6. Why is node rotation cited and not run, and what does the A/B scheme
 promise?**
 
-<details><summary>Show answer</summary>
+<details markdown="1"><summary>Show answer</summary>
 
 Step 25 is deliberate. It ran `talosctl upgrade` against a node in the lab's
 container mode, and Talos refused with the message "method is not supported in
@@ -3994,7 +3994,7 @@ open when you plan a rotation.
 **7. Of the five jobs a cloud did for you, which stay yours on EKS, GKE or AKS,
 and which become yours on a rack?**
 
-<details><summary>Show answer</summary>
+<details markdown="1"><summary>Show answer</summary>
 
 The five jobs are an address for a `LoadBalancer` Service, replicated block
 storage, the node image and its patching, cluster and node creation and
@@ -4014,7 +4014,7 @@ below, and the rack owns the choice and the operation of each one.
 **8. Why does one Service address have two routes on the router, and the
 other only one? What happens to each when the worker stops?**
 
-<details><summary>Show answer</summary>
+<details markdown="1"><summary>Show answer</summary>
 
 The Cluster policy announces from every node, so the router has two next
 hops for `10.200.0.0`, one per node (step 27h). The Local policy announces
@@ -4041,7 +4041,7 @@ B>* 10.200.0.0/32 [20/0] via 172.18.0.3, eth0, weight 1, 00:00:04
 **9. A pause and a stop of the same node look different from the router.
 Why, and how long does each route stay?**
 
-<details><summary>Show answer</summary>
+<details markdown="1"><summary>Show answer</summary>
 
 A paused node sends nothing, but its TCP connection stays open. The router
 waits for the 9-second hold timer, and the route goes 9 seconds after the
@@ -4060,7 +4060,7 @@ from one run.
 **10. Why does kube-vip need `NET_ADMIN` and `NET_RAW`, and why does it run
 as root? Why did the API client get refused at the VIP?**
 
-<details><summary>Show answer</summary>
+<details markdown="1"><summary>Show answer</summary>
 
 The script's comment gives the reasons. `NET_ADMIN` lets the Pod add the
 address to the node's interface, and `NET_RAW` lets it send ARP. The image's

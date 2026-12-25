@@ -2341,111 +2341,111 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why is `nvidia.com/gpu` declared under `limits` *and* `requests` with the same value, never just `requests`?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Extended resources (devices) can't be overcommitted: a Pod either has the GPU or doesn't. The kubelet's device-plugin manager exposes a finite count of GPUs per node; the scheduler treats them like an integer count, not fungible compute time. For `nvidia.com/gpu` the API server accepts a limit alone, which Kubernetes copies into the request, or a request and a limit with the same value, and it refuses a request with no limit. Setting `requests: 1, limits: 0` is invalid because a request cannot exceed its limit, and the device is exclusively bound for the Pod's lifetime, so there is no limit to enforce over time, only "the Pod owns this device or doesn't."
+    Extended resources (devices) can't be overcommitted: a Pod either has the GPU or doesn't. The kubelet's device-plugin manager exposes a finite count of GPUs per node; the scheduler treats them like an integer count, not fungible compute time. For `nvidia.com/gpu` the API server accepts a limit alone, which Kubernetes copies into the request, or a request and a limit with the same value, and it refuses a request with no limit. Setting `requests: 1, limits: 0` is invalid because a request cannot exceed its limit, and the device is exclusively bound for the Pod's lifetime, so there is no limit to enforce over time, only "the Pod owns this device or doesn't."
 
-   </details>
+    </details>
 
 2. **Your GPU node has 8 GPUs but only 4 Pods schedule on it, leaving 4 GPUs idle. DCGM shows 0% utilization on those 4. What's the diagnosis order?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) `kubectl describe node`: does the node advertise 8 `nvidia.com/gpu`? If less, the device plugin DaemonSet may be unhealthy on that node: check its logs. (2) Are 4 Pods *actually* requesting GPUs? If the workload requests `nvidia.com/gpu: 2` per Pod, 4 Pods consume 8 GPUs: fully utilized at the device level even though usage is 0%. (3) Pending Pods that *want* GPUs but didn't schedule: `kubectl get pods --field-selector=status.phase=Pending` then `describe` to see if taints/tolerations/affinity blocked them. (4) Is MIG enabled? Then the device count is 7×1g.5gb or similar, not 8 GPUs: the resource name is `nvidia.com/mig-1g.5gb`, not `nvidia.com/gpu`.
+    (1) `kubectl describe node`: does the node advertise 8 `nvidia.com/gpu`? If less, the device plugin DaemonSet may be unhealthy on that node: check its logs. (2) Are 4 Pods *actually* requesting GPUs? If the workload requests `nvidia.com/gpu: 2` per Pod, 4 Pods consume 8 GPUs: fully utilized at the device level even though usage is 0%. (3) Pending Pods that *want* GPUs but didn't schedule: `kubectl get pods --field-selector=status.phase=Pending` then `describe` to see if taints/tolerations/affinity blocked them. (4) Is MIG enabled? Then the device count is 7×1g.5gb or similar, not 8 GPUs: the resource name is `nvidia.com/mig-1g.5gb`, not `nvidia.com/gpu`.
 
-   </details>
+    </details>
 
 3. **You enable time-slicing for the dev environment so multiple notebooks share one GPU. A user complains "my training run takes 4x as long." What's happening?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Time-slicing is exactly what it says: it multiplexes CUDA contexts onto one GPU via the NVIDIA driver, round-robining at the kernel level. If 4 workloads share, each gets ~25% of the GPU's compute time. A training run that takes 1 hour on a dedicated GPU takes ~4 hours sharing 4-way. Time-slicing trades throughput for cost. For dev/notebooks where utilization is bursty, that's a win. Sharing also removes isolation: the replicas have no memory or fault isolation, so one notebook that exhausts GPU memory or faults can take down the training run beside it. For production training, you want MIG (hardware isolation, partitioned GPU memory + compute slices) or dedicated GPUs. The user's complaint is the expected behavior, so surface it in dashboards so people understand.
+    Time-slicing is exactly what it says: it multiplexes CUDA contexts onto one GPU via the NVIDIA driver, round-robining at the kernel level. If 4 workloads share, each gets ~25% of the GPU's compute time. A training run that takes 1 hour on a dedicated GPU takes ~4 hours sharing 4-way. Time-slicing trades throughput for cost. For dev/notebooks where utilization is bursty, that's a win. Sharing also removes isolation: the replicas have no memory or fault isolation, so one notebook that exhausts GPU memory or faults can take down the training run beside it. For production training, you want MIG (hardware isolation, partitioned GPU memory + compute slices) or dedicated GPUs. The user's complaint is the expected behavior, so surface it in dashboards so people understand.
 
-   </details>
+    </details>
 
 4. **A teammate runs a CUDA training Pod in `bookstore-ml` with `runAsNonRoot: true` and `runAsUser: 1000`. The Pod fails with a permission error once the training code touches the GPU. The namespace is `restricted`. What do you check first, and what do you refuse to change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Start with the error. It names the file or device the process could not open. The base image declares no user, so its files were written for root, and UID 1000 may not be allowed to read what the training code needs. Fix the workload, not the namespace. Either build the image so that the files the process reads are readable by UID 1000, and set `USER 1000` in the Dockerfile, or choose a UID that the image's files already allow. Then confirm the choice on a GPU node, since the lab cluster has none. Refuse two changes: moving the workload to a `baseline` or `privileged` namespace, and adding privileges to its securityContext. The privileged namespaces in Part 12 are the GPU stack's and the lab's DRA driver namespace, and a GPU workload never joins either.
+    Start with the error. It names the file or device the process could not open. The base image declares no user, so its files were written for root, and UID 1000 may not be allowed to read what the training code needs. Fix the workload, not the namespace. Either build the image so that the files the process reads are readable by UID 1000, and set `USER 1000` in the Dockerfile, or choose a UID that the image's files already allow. Then confirm the choice on a GPU node, since the lab cluster has none. Refuse two changes: moving the workload to a `baseline` or `privileged` namespace, and adding privileges to its securityContext. The privileged namespaces in Part 12 are the GPU stack's and the lab's DRA driver namespace, and a GPU workload never joins either.
 
-   </details>
+    </details>
 
 5. **On a cluster with no GPU, a Pod requests `nvidia.com/gpu: 1` and a required nodeAffinity on `nvidia.com/gpu.present=true`. What does the scheduler report, and what changes once a GPU node exists?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The event reports `0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector`, as step 4 captured. The scheduler never reaches the GPU count, because the node lacks the `nvidia.com/gpu.present=true` label. Once the GPU Operator labels a GPU node, the affinity passes, and the scheduler checks the request against that node's allocatable `nvidia.com/gpu`. If the count is zero, the message becomes an `Insufficient nvidia.com/gpu` message. The GPU is still an inert, countable resource: the device plugin advertises it, the scheduler fits the count, and the kubelet binds a device when the Pod starts.
+    The event reports `0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector`, as step 4 captured. The scheduler never reaches the GPU count, because the node lacks the `nvidia.com/gpu.present=true` label. Once the GPU Operator labels a GPU node, the affinity passes, and the scheduler checks the request against that node's allocatable `nvidia.com/gpu`. If the count is zero, the message becomes an `Insufficient nvidia.com/gpu` message. The GPU is still an inert, countable resource: the device plugin advertises it, the scheduler fits the count, and the kubelet binds a device when the Pod starts.
 
-   </details>
+    </details>
 
 6. **A Pod that asks for a DRA device stays `Pending`, and its event says `1
    cannot allocate all claims`. What do you check, and in what order?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Start with the event, but do not expect it to name the cause. It says that
-   a claim could not be allocated, and the scheduler words every such failure
-   the same way. Step 6f shows two causes with the identical event. Next read
-   the claim. `pending` with an empty allocation means that no free device
-   matched, which covers both. Then list the devices that other claims hold,
-   with `kubectl get resourceclaim -A -o json | jq` over
-   `.status.allocation.devices.results`, and compare them with the slices. If
-   every device is held, the claim waits for a free one, as `late-pod` did
-   until `hog-pod` was deleted. If a free device exists, read the claim's
-   selectors against the slices, with `kubectl get resourceslices -o json`,
-   which lists each device's attributes and capacity. Step 6f's first claim
-   wanted 100Gi, and every device had 80Gi. After that, check the
-   `DeviceClass` selector, and then the driver Pod's health. Do not expect the
-   scheduler to preempt a DRA user to make room, because the DRA page says
-   such a Pod "will remain in a pending state until the device becomes
-   available".
+    Start with the event, but do not expect it to name the cause. It says that
+    a claim could not be allocated, and the scheduler words every such failure
+    the same way. Step 6f shows two causes with the identical event. Next read
+    the claim. `pending` with an empty allocation means that no free device
+    matched, which covers both. Then list the devices that other claims hold,
+    with `kubectl get resourceclaim -A -o json | jq` over
+    `.status.allocation.devices.results`, and compare them with the slices. If
+    every device is held, the claim waits for a free one, as `late-pod` did
+    until `hog-pod` was deleted. If a free device exists, read the claim's
+    selectors against the slices, with `kubectl get resourceslices -o json`,
+    which lists each device's attributes and capacity. Step 6f's first claim
+    wanted 100Gi, and every device had 80Gi. After that, check the
+    `DeviceClass` selector, and then the driver Pod's health. Do not expect the
+    scheduler to preempt a DRA user to make room, because the DRA page says
+    such a Pod "will remain in a pending state until the device becomes
+    available".
 
-   </details>
+    </details>
 
 7. **Why does the driver's namespace run `privileged` while the namespace of
    the Pods that use the device stays `restricted`?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The kubelet plugin needs host access. It runs privileged and mounts
-   three host paths, as step 6b shows. A workload needs only a claim
-   reference, and the driver's CDI spec gives it the device and its
-   environment when the container starts. The workload needs no host path
-   and no privilege, so it keeps the baseline. The exception is for the
-   driver's namespace, and it would be a mistake to put a workload in that
-   namespace, because the exception would cover the workload too. The
-   workload's namespace stays `restricted` in all three modes.
+    The kubelet plugin needs host access. It runs privileged and mounts
+    three host paths, as step 6b shows. A workload needs only a claim
+    reference, and the driver's CDI spec gives it the device and its
+    environment when the container starts. The workload needs no host path
+    and no privilege, so it keeps the baseline. The exception is for the
+    driver's namespace, and it would be a mistake to put a workload in that
+    namespace, because the exception would cover the workload too. The
+    workload's namespace stays `restricted` in all three modes.
 
-   </details>
+    </details>
 
 8. **Teams already write `limits: nvidia.com/gpu: 1`. How can DRA serve those
    Pods without an edit, and what changes on the node?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The `DeviceClass` sets `extendedResourceName`. In step 6b that is
-   `example.com/gpu`, from the chart's `deviceClass.extendedResourceName`
-   value. The scheduler then selects devices of that class for the request,
-   and a claim that the Pod did not declare appears in the Pod's
-   `extendedResourceClaimStatus`, as step 6g shows. The DRA API page says the
-   same resource name can be served by the device plugin on some nodes and by
-   DRA on others, so a pool can move without any edit to the Pods. On the node, the allocatable list does not carry the device: step
-   6g's keys have no `example.com/gpu`. The device reaches the container
-   through the claim and the driver, not through the device plugin. The
-   DRAExtendedResource feature is stable in 1.37 and on by default, and it
-   needs the gate on the control plane and the kubelet, so check the
-   cluster's version before you rely on it.
+    The `DeviceClass` sets `extendedResourceName`. In step 6b that is
+    `example.com/gpu`, from the chart's `deviceClass.extendedResourceName`
+    value. The scheduler then selects devices of that class for the request,
+    and a claim that the Pod did not declare appears in the Pod's
+    `extendedResourceClaimStatus`, as step 6g shows. The DRA API page says the
+    same resource name can be served by the device plugin on some nodes and by
+    DRA on others, so a pool can move without any edit to the Pods. On the node, the allocatable list does not carry the device: step
+    6g's keys have no `example.com/gpu`. The device reaches the container
+    through the claim and the driver, not through the device plugin. The
+    DRAExtendedResource feature is stable in 1.37 and on by default, and it
+    needs the gate on the control plane and the kubelet, so check the
+    cluster's version before you rely on it.
 
-   </details>
+    </details>
 
 9. **You replaced the template with a correct one and the Pod is still
    `Pending`. Why, and what do you do?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The claim was made once, when the Pod was created, from the template that
-   existed then. A ResourceClaimTemplate's spec is immutable, and the claim
-   made from it is not updated when the template changes. The Pod's
-   `resourceClaims` cannot change either. So the Pod still has the old claim,
-   which still asks for 100Gi, and no device has that much. Read the claim's
-   expression to confirm it. Then delete the template and apply the corrected
-   one, and delete the Pod and create it again. The new Pod gets a new claim,
-   made from the corrected template, and a device that matches it.
+    The claim was made once, when the Pod was created, from the template that
+    existed then. A ResourceClaimTemplate's spec is immutable, and the claim
+    made from it is not updated when the template changes. The Pod's
+    `resourceClaims` cannot change either. So the Pod still has the old claim,
+    which still asks for 100Gi, and no device has that much. Read the claim's
+    expression to confirm it. Then delete the template and apply the corrected
+    one, and delete the Pod and create it again. The new Pod gets a new claim,
+    made from the corrected template, and a device that matches it.
 
-   </details>
+    </details>
 
 ## Further reading
 

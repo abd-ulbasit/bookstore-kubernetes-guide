@@ -2823,81 +2823,81 @@ pq 'security:false_block:ratio'
 1. **A scorecard row is marked `met` with a file and a string. What does that
    prove, and what does it not prove?**
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It proves that the named file contained the named string when the scorecard
-   ran. The check opens the file and looks for the text. It does not prove that
-   the control runs, that it is enforced on the cluster, or that it still works
-   after the file changes. A string in a workflow file can sit in a comment.
-   Treat `met` as a pointer to evidence that someone must still read.
+    It proves that the named file contained the named string when the scorecard
+    ran. The check opens the file and looks for the text. It does not prove that
+    the control runs, that it is enforced on the cluster, or that it still works
+    after the file changes. A string in a workflow file can sit in a comment.
+    Treat `met` as a pointer to evidence that someone must still read.
 
-   </details>
+    </details>
 
 2. **In the two share ratios, what does 0.5 against 1 mean?**
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The ratio over the namespaces outside the four exempt ones is 1. Every pod
-   there sits in a namespace labelled `restricted`. The ratio over all
-   namespaces is 0.5: 9 of the 18 pods are in restricted namespaces, because
-   the exempt namespaces hold the other 9. kube-system held 8 pods and
-   local-path-storage held 1 in the run, and neither carries the `restricted`
-   label. The gap is the exempt system namespaces, not a failure in the
-   workloads. A number that hides the gap and a number that shows it are both
-   true, so publish both.
+    The ratio over the namespaces outside the four exempt ones is 1. Every pod
+    there sits in a namespace labelled `restricted`. The ratio over all
+    namespaces is 0.5: 9 of the 18 pods are in restricted namespaces, because
+    the exempt namespaces hold the other 9. kube-system held 8 pods and
+    local-path-storage held 1 in the run, and neither carries the `restricted`
+    label. The gap is the exempt system namespaces, not a failure in the
+    workloads. A number that hides the gap and a number that shows it are both
+    true, so publish both.
 
-   </details>
+    </details>
 
 3. **Why does the expiry alert need a pushed gauge, when admission could
    check a date on an object?**
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Admission acts when an object is created or updated, and in this
-   Kubernetes version the CEL of a ValidatingAdmissionPolicy has no clock: an
-   expression that names `now` is refused. The rule in
-   [05.09](../05-security/09-running-security-on-a-platform-team.md) therefore
-   measures a window from the namespace's creation time, and an expiry that
-   has passed is not removed by admission, because admission cannot see the
-   date. A registry entry also lives in a file outside the cluster. An
-   exporter reads the file and pushes the expiry dates as a gauge, and
-   Prometheus compares them with `time()` on every evaluation, so the alert
-   fires after the date even if nobody touches the object. The gap between a
-   date passing and the alert firing is the scrape and evaluation delay plus
-   `for:`, and the gap between a registry change and the alert is how often
-   the exporter runs, so run it on a schedule.
+    Admission acts when an object is created or updated, and in this
+    Kubernetes version the CEL of a ValidatingAdmissionPolicy has no clock: an
+    expression that names `now` is refused. The rule in
+    [05.09](../05-security/09-running-security-on-a-platform-team.md) therefore
+    measures a window from the namespace's creation time, and an expiry that
+    has passed is not removed by admission, because admission cannot see the
+    date. A registry entry also lives in a file outside the cluster. An
+    exporter reads the file and pushes the expiry dates as a gauge, and
+    Prometheus compares them with `time()` on every evaluation, so the alert
+    fires after the date even if nobody touches the object. The gap between a
+    date passing and the alert firing is the scrape and evaluation delay plus
+    `for:`, and the gap between a registry change and the alert is how often
+    the exporter runs, so run it on a schedule.
 
-   </details>
+    </details>
 
 4. **Why do EO 14028, the EU Cyber Resilience Act and NIS2 sit in a why-now
    table and not in the scorecard?**
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The scorecard scores DSOMM activities that a platform team does or does not
-   do, and each row can be checked against a file. The three instruments are
-   drivers. They explain why an organisation starts or pays for the work, and
-   a file in the repository cannot show that a regulation is met. Putting them
-   in the scorecard would mark a regulatory duty as a row the team can tick,
-   which says more than the evidence supports.
+    The scorecard scores DSOMM activities that a platform team does or does not
+    do, and each row can be checked against a file. The three instruments are
+    drivers. They explain why an organisation starts or pays for the work, and
+    a file in the repository cannot show that a regulation is met. Putting them
+    in the scorecard would mark a regulatory duty as a row the team can tick,
+    which says more than the evidence supports.
 
-   </details>
+    </details>
 
 5. **The false-block rate falls over three months. Name two ways that can
    mislead.**
 
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   First, the policy may have got weaker. A namespace may have been lowered or
-   exempted, or a rule relaxed, so fewer requests are refused at all. The
-   number falls because the control stopped looking, which is the opposite of
-   a gain. Second, the denominator may have changed. More blocks, mostly true
-   ones, lower the rate even when the count of false blocks is the same. The
-   rate also depends on a person reviewing each block, so teams that stop
-   reporting a bad block make the rate look cleaner than the work was.
-   Report the number of blocks beside the rate.
+    First, the policy may have got weaker. A namespace may have been lowered or
+    exempted, or a rule relaxed, so fewer requests are refused at all. The
+    number falls because the control stopped looking, which is the opposite of
+    a gain. Second, the denominator may have changed. More blocks, mostly true
+    ones, lower the rate even when the count of false blocks is the same. The
+    rate also depends on a person reviewing each block, so teams that stop
+    reporting a bad block make the rate look cleaner than the work was.
+    Report the number of blocks beside the rate.
 
-   </details>
+    </details>
 
 ## Further reading
 

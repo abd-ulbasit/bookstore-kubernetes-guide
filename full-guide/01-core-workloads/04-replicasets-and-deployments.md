@@ -831,61 +831,61 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **A teammate proposes editing the Pod template on a ReplicaSet directly to ship a new image, "since the RS already manages the Pods". Why is this wrong, and what does the Deployment add that the ReplicaSet alone doesn't?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A ReplicaSet's template change does *not* update running Pods: the RS only reconciles count, not template. Only by replacing the Pods (e.g., deleting them) do new templates take effect, and there's no rollout sequencing or rollback target. A Deployment creates a *new* RS for the new template, scales it up and the old down with surge/unavailable bounds, gated by readiness, and retains old RSs as rollback targets (see §Mental model and §How it works under the hood, rollout mechanics).
+    A ReplicaSet's template change does *not* update running Pods: the RS only reconciles count, not template. Only by replacing the Pods (e.g., deleting them) do new templates take effect, and there's no rollout sequencing or rollback target. A Deployment creates a *new* RS for the new template, scales it up and the old down with surge/unavailable bounds, gated by readiness, and retains old RSs as rollback targets (see §Mental model and §How it works under the hood, rollout mechanics).
 
-   </details>
+    </details>
 
 2. **You roll out a new image. Pods become Ready and the rollout shows `successful`, but users report 500 errors. The readiness probe is `GET /healthz` returning 200 unconditionally. What went wrong, and what's the lesson?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The probe lies: it returns 200 even when the app can't actually serve. The Deployment's rolling update gates each step on readiness; if readiness says "Ready" before the app is functional, the rollout happily replaces every good Pod with broken ones "successfully". Readiness must accurately reflect "can I serve the next request" (see §Production notes, "rollout safety IS readiness-probe quality").
+    The probe lies: it returns 200 even when the app can't actually serve. The Deployment's rolling update gates each step on readiness; if readiness says "Ready" before the app is functional, the rollout happily replaces every good Pod with broken ones "successfully". Readiness must accurately reflect "can I serve the next request" (see §Production notes, "rollout safety IS readiness-probe quality").
 
-   </details>
+    </details>
 
 3. **A teammate applies a Deployment to `bookstore`. The apply prints a
    `would violate PodSecurity "restricted:latest"` warning and reports
    `created`, but no Pod appears. Why did the apply succeed, where does the
    refusal show, and what should the teammate check before saying the change
    shipped?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The namespace label is enforced on Pods. The Deployment is an object the API
-   server accepts, and `warn` mode only prints the findings. The ReplicaSet
-   tries to create the Pod, admission refuses it, and the refusal is recorded as
-   a `FailedCreate` event on the ReplicaSet. The ReplicaSet's desired count
-   stays above its current count. Before calling the change shipped, the
-   teammate should check the ReplicaSet, its events and the Ready count against
-   `replicas`, as step 5 does (see §Threats and controls and §How it works
-   under the hood).
+    The namespace label is enforced on Pods. The Deployment is an object the API
+    server accepts, and `warn` mode only prints the findings. The ReplicaSet
+    tries to create the Pod, admission refuses it, and the refusal is recorded as
+    a `FailedCreate` event on the ReplicaSet. The ReplicaSet's desired count
+    stays above its current count. Before calling the change shipped, the
+    teammate should check the ReplicaSet, its events and the Ready count against
+    `replicas`, as step 5 does (see §Threats and controls and §How it works
+    under the hood).
 
-   </details>
+    </details>
 
 4. **A CVE is published for the image in revision 3 of `catalog`. The current
    revision is clean, and someone runs `kubectl rollout undo --to-revision=3`.
    What runs next, and what in this chapter decides whether that step is safe?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Revision 3's template comes back, so new Pods run the image that revision
-   named. If that image was pinned by digest, the vulnerable image returns
-   exactly, because the digest names one set of bytes and a rollback runs that
-   set again. A rollback restores a template. It does not repair an image. The
-   controls in this chapter give you the record: each revision keeps its
-   template up to `revisionHistoryLimit`, and the digest says which image it
-   ran. The decision belongs to the pipeline. Check a revision's digest against
-   the advisory before you roll back to it, and block a known-bad digest at
-   admission. [05.03](../05-security/03-supply-chain.md) covers supply-chain
-   controls for images.
+    Revision 3's template comes back, so new Pods run the image that revision
+    named. If that image was pinned by digest, the vulnerable image returns
+    exactly, because the digest names one set of bytes and a rollback runs that
+    set again. A rollback restores a template. It does not repair an image. The
+    controls in this chapter give you the record: each revision keeps its
+    template up to `revisionHistoryLimit`, and the digest says which image it
+    ran. The decision belongs to the pipeline. Check a revision's digest against
+    the advisory before you roll back to it, and block a known-bad digest at
+    admission. [05.03](../05-security/03-supply-chain.md) covers supply-chain
+    controls for images.
 
-   </details>
+    </details>
 
 5. **Hands-on extension: in the `bookstore` namespace, `kubectl delete pod -n bookstore -l app=catalog --wait=false` then immediately `kubectl get pod -w`. What do you observe, and what would have happened if you'd deleted the *Deployment* instead?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The ReplicaSet creates replacement Pods within a couple of seconds: observed<desired ⇒ create. Deleting the Deployment cascades through `ownerReferences`: ReplicaSets are deleted, and (in background/foreground GC) their Pods follow. Nothing recreates them because the desired-state object is gone. Trying `--cascade=orphan` on the Deployment delete would leave the RS+Pods running, just orphaned (see §Self-healing and §How it works under the hood, ownerReferences).
+    The ReplicaSet creates replacement Pods within a couple of seconds: observed<desired ⇒ create. Deleting the Deployment cascades through `ownerReferences`: ReplicaSets are deleted, and (in background/foreground GC) their Pods follow. Nothing recreates them because the desired-state object is gone. Trying `--cascade=orphan` on the Deployment delete would leave the RS+Pods running, just orphaned (see §Self-healing and §How it works under the hood, ownerReferences).
 
-   </details>
+    </details>
 
 ## Further reading
 

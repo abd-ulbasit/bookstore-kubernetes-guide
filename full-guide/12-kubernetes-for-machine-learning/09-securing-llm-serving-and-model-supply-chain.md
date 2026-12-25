@@ -3436,99 +3436,99 @@ location ~ ^/v1/(completions|chat/completions|models)$ {
 
 1. ModelScan passed `hostile-timeit.pkl`. What is wrong, and what next?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-ModelScan does not flag `timeit.timeit`, so it reported no issues with exit 0.
-Loading the file still runs the call. Do not load it. Quarantine it and run
-picklescan, which flags `timeit timeit` with exit 1. Fail the build when
-either scanner flags a file. The signature gate refuses it too, since an
-unsigned pickle has no valid signature.
+    ModelScan does not flag `timeit.timeit`, so it reported no issues with exit 0.
+    Loading the file still runs the call. Do not load it. Quarantine it and run
+    picklescan, which flags `timeit timeit` with exit 1. Fail the build when
+    either scanner flags a file. The signature gate refuses it too, since an
+    unsigned pickle has no valid signature.
 
-</details>
+    </details>
 
 2. Why does `verify` fail on an extra file, and why is that wanted?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-The signature lists the files it covers. An extra file such as `extra.bin`
-changes the set, and the lab's verify exited 1 with "Extra files found in
-model". That is wanted. A file added beside the weights can change what a
-loader picks up, so the signature covers the directory, not only the names
-in it.
+    The signature lists the files it covers. An extra file such as `extra.bin`
+    changes the set, and the lab's verify exited 1 with "Extra files found in
+    model". That is wanted. A file added beside the weights can change what a
+    loader picks up, so the signature covers the directory, not only the names
+    in it.
 
-</details>
+    </details>
 
 3. The admission rule accepts a Pod whose annotation names the right commit,
    but the weights differ. What catches it?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-The admission rule reads the annotation and image string, not the weights. The
-`verify` init container catches it. It runs `model_signing verify` against the
-public key before the server starts, and the Pod with the tampered copy stayed
-in `PodInitializing` with `verify` exited 1.
+    The admission rule reads the annotation and image string, not the weights. The
+    `verify` init container catches it. It runs `model_signing verify` against the
+    public key before the server starts, and the Pod with the tampered copy stayed
+    in `PodInitializing` with `verify` exited 1.
 
-</details>
+    </details>
 
 4. `--api-key` is set, but `/metrics` still answers. Why, and where is the fix?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-The vLLM security guide says `--api-key` covers only the `/v1`, `/v2`,
-`/inference` and `/cohere` prefixes. `/metrics` is outside them, and the lab
-got 200 for it with no key. The fix sits outside vLLM's flags. The gateway
-allows only the routes you expose, which made `/metrics` return 404, and a
-NetworkPolicy admits only the gateway to the vLLM port.
+    The vLLM security guide says `--api-key` covers only the `/v1`, `/v2`,
+    `/inference` and `/cohere` prefixes. `/metrics` is outside them, and the lab
+    got 200 for it with no key. The fix sits outside vLLM's flags. The gateway
+    allows only the routes you expose, which made `/metrics` return 404, and a
+    NetworkPolicy admits only the gateway to the vLLM port.
 
-</details>
+    </details>
 
 5. Tenant B gets 429 and tenant A does not. Which directive decides, and what
    changes if the zone keyed on client address?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-The `limit_req_zone` key picks the counter, and `limit_req` with `burst` and
-`nodelay` sets how excess requests are handled. A per-tenant zone keys on
-`$tenant`. If the zone keyed on client address, tenants behind one address
-would share a counter, so one tenant's burst could throttle another. A tenant
-spreading traffic over addresses could also dodge its own limit.
+    The `limit_req_zone` key picks the counter, and `limit_req` with `burst` and
+    `nodelay` sets how excess requests are handled. A per-tenant zone keys on
+    `$tenant`. If the zone keyed on client address, tenants behind one address
+    would share a counter, so one tenant's burst could throttle another. A tenant
+    spreading traffic over addresses could also dodge its own limit.
 
-</details>
+    </details>
 
 6. The egress gateway refuses exfiltration and allows `llm-api`. Why can it not
    protect an HTTPS API as written, and what would?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-The gateway forwards plain HTTP by host name and does not handle CONNECT. An
-HTTPS API travels inside TLS, so the gateway cannot read its host or path. For
-HTTPS, use an egress proxy that supports CONNECT and allows by host name, or
-DNS-based FQDN policy in the CNI, such as Cilium's, which is cited and not run.
+    The gateway forwards plain HTTP by host name and does not handle CONNECT. An
+    HTTPS API travels inside TLS, so the gateway cannot read its host or path. For
+    HTTPS, use an egress proxy that supports CONNECT and allows by host name, or
+    DNS-based FQDN policy in the CNI, such as Cilium's, which is cited and not run.
 
-</details>
+    </details>
 
 7. Which OWASP items does the platform own, and which does it not?
 
-<details>
-<summary>Answer</summary>
+    <details>
+    <summary>Answer</summary>
 
-The platform owns most of LLM03 Supply Chain: signing, verification at load,
-admission and scanning. It owns the gateway side of LLM10 Unbounded
-Consumption: rate limits and body caps, with the context length set in vLLM.
-Output-token caps and spend budgets were not run here.
-[12.18](18-releasing-and-metering-an-llm-service.md) runs the caps. It owns
-part of LLM02: request logging stays off, and step 19 found the canary in no
-log line. It does not own LLM01 Prompt Injection, LLM05 Improper Output
-Handling, LLM06 Excessive Agency or LLM07 System Prompt Leakage. Those belong
-to the application and to [12.10](10-securing-agents-and-mcp-servers.md).
+    The platform owns most of LLM03 Supply Chain: signing, verification at load,
+    admission and scanning. It owns the gateway side of LLM10 Unbounded
+    Consumption: rate limits and body caps, with the context length set in vLLM.
+    Output-token caps and spend budgets were not run here.
+    [12.18](18-releasing-and-metering-an-llm-service.md) runs the caps. It owns
+    part of LLM02: request logging stays off, and step 19 found the canary in no
+    log line. It does not own LLM01 Prompt Injection, LLM05 Improper Output
+    Handling, LLM06 Excessive Agency or LLM07 System Prompt Leakage. Those belong
+    to the application and to [12.10](10-securing-agents-and-mcp-servers.md).
 
-</details>
+    </details>
 
 ## Further reading
 

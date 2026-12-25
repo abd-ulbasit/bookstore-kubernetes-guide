@@ -1229,53 +1229,53 @@ Day 120 target.
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **The chapter splits 90 days into three 30-day phases (Inherit + Stabilize → Own + Improve → Mature + Optimize) with falsifiable gates at the end of each. Why are the gates non-negotiable?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Without a falsifiable gate, "we know enough" is whatever the team feels, usually optimistic, sometimes the opposite. The gates are concrete competence checks: Day 30: "Could I ack a P1 page at 3am and start the triage tree without paging someone else?" Day 60: "Could I run a production release without supervision?" Day 90: "Could I onboard a new team member without involving the previous owner?" YES advances; NO triggers another two weeks of the prior phase. Without the gate, teams stay perpetually in "Phase 1+" because every new thing is unfamiliar; with the gate, the team is forced to admit gaps and either close them or formally extend. The non-negotiable property is what makes the plan finite.
+    Without a falsifiable gate, "we know enough" is whatever the team feels, usually optimistic, sometimes the opposite. The gates are concrete competence checks: Day 30: "Could I ack a P1 page at 3am and start the triage tree without paging someone else?" Day 60: "Could I run a production release without supervision?" Day 90: "Could I onboard a new team member without involving the previous owner?" YES advances; NO triggers another two weeks of the prior phase. Without the gate, teams stay perpetually in "Phase 1+" because every new thing is unfamiliar; with the gate, the team is forced to admit gaps and either close them or formally extend. The non-negotiable property is what makes the plan finite.
 
-   </details>
+    </details>
 
 2. **Walk through how the eleven Part 15 chapters map onto the three phases. What goes in 1-30, 31-60, 61-90, and why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   **Phase 1 (1-30, Inherit)**: ch.15.01 (the lifecycle to recognize), ch.15.05 (read the secret-management story so it's not opaque), ch.15.10 (incident-response shape so shadow weeks make sense), ch.15.11 (the cadence the previous owner runs). Passive consumption. **Phase 2 (31-60, Own)**: ch.15.02 (run a CI workflow), ch.15.03 (sign an image), ch.15.04 (promote a change through dev → staging → prod), ch.15.06 (promote through a canary gated by an AnalysisRun), ch.15.07 (run a synthetic rollback drill), ch.15.08 (dark-launch one flag), ch.15.09 (rehearse the hotfix runbook without invoking it). Active execution under low stakes. **Phase 3 (61-90, Mature)**: ch.15.11 (the first cost review with shipped optimizations), ch.15.09 (execute a real hotfix only if one arises), drive a DR drill, run the postmortem, conduct a chaos game-day. Leadership. The arc: read → execute → lead.
+    **Phase 1 (1-30, Inherit)**: ch.15.01 (the lifecycle to recognize), ch.15.05 (read the secret-management story so it's not opaque), ch.15.10 (incident-response shape so shadow weeks make sense), ch.15.11 (the cadence the previous owner runs). Passive consumption. **Phase 2 (31-60, Own)**: ch.15.02 (run a CI workflow), ch.15.03 (sign an image), ch.15.04 (promote a change through dev → staging → prod), ch.15.06 (promote through a canary gated by an AnalysisRun), ch.15.07 (run a synthetic rollback drill), ch.15.08 (dark-launch one flag), ch.15.09 (rehearse the hotfix runbook without invoking it). Active execution under low stakes. **Phase 3 (61-90, Mature)**: ch.15.11 (the first cost review with shipped optimizations), ch.15.09 (execute a real hotfix only if one arises), drive a DR drill, run the postmortem, conduct a chaos game-day. Leadership. The arc: read → execute → lead.
 
-   </details>
+    </details>
 
 3. **A platform team is at Day 70 and the previous owner is still on the escalation rotation, still answering Slack DMs daily, still attending the Monday cost review. The team's velocity has gone up but they don't yet feel "ready." What does the chapter say about this state?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The team has accumulated "tribal knowledge tax": muscle memory has become "ask the previous owner" instead of "consult the runbook." Every day the previous owner is available as an escalation, dependency compounds, and the Day 90 gate (could I onboard a new team member without involving the previous owner?) becomes harder to pass. The chapter's discipline: Day 90 is also a knowledge-transfer deadline. If the team cannot handle a P0 alone at Day 90, the handoff is incomplete, and the response is a written Day 120 commitment (extended plan + specific competence gaps to close), *not* indefinitely extending the previous owner's availability. Extending by default is how handovers stretch to a year and the previous team's seniors can't move to their next project.
+    The team has accumulated "tribal knowledge tax": muscle memory has become "ask the previous owner" instead of "consult the runbook." Every day the previous owner is available as an escalation, dependency compounds, and the Day 90 gate (could I onboard a new team member without involving the previous owner?) becomes harder to pass. The chapter's discipline: Day 90 is also a knowledge-transfer deadline. If the team cannot handle a P0 alone at Day 90, the handoff is incomplete, and the response is a written Day 120 commitment (extended plan + specific competence gaps to close), *not* indefinitely extending the previous owner's availability. Extending by default is how handovers stretch to a year and the previous team's seniors can't move to their next project.
 
-   </details>
+    </details>
 
 4. **The chapter says firefighting is one of the two dominant failure modes for inheriting teams. What's the proactive structure the chapter recommends to avoid it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Phase 1 discipline of shadowing-before-acking. The natural instinct on day 1 is "fix what's broken," which means triaging whatever pages first: usually whatever the previous owner had been tolerating because they knew how to silence it. That sequence accumulates operational debt rapidly. The proactive structure: in days 1-30, the team is passive: they consume runbooks, observe incidents handled by the previous owner, verify backups exist (don't yet drill), build the mental map. Pages get acked by the previous owner with the inheriting team narrating the runbook out loud. By day 30, the new team knows the *shape* of triage; by day 31 they start handling real pages with that scaffolding in place. Firefighting becomes choice, not default.
+    The Phase 1 discipline of shadowing-before-acking. The natural instinct on day 1 is "fix what's broken," which means triaging whatever pages first: usually whatever the previous owner had been tolerating because they knew how to silence it. That sequence accumulates operational debt rapidly. The proactive structure: in days 1-30, the team is passive: they consume runbooks, observe incidents handled by the previous owner, verify backups exist (don't yet drill), build the mental map. Pages get acked by the previous owner with the inheriting team narrating the runbook out loud. By day 30, the new team knows the *shape* of triage; by day 31 they start handling real pages with that scaffolding in place. Firefighting becomes choice, not default.
 
-   </details>
+    </details>
 
 5. **Both Part 14 ch.17 and this chapter ship "first 90 days" runbooks. How do they differ, and what's the consequence of having only one?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Part 14 ch.17 is the **infrastructure-operability** 90-day plan: Terraform state, account baseline, cross-region DR rehearsal, version-bump cadence. It teaches the team to **own the cluster substrate**. Part 15 ch.12 is the **application-change** 90-day plan: CI/CD, image signing, multi-env promotion, rollback, feature flags, hotfix, incident response, ops cadence. It teaches the team to **own the deploy-and-operate loop**. With only Part 14: the team can stand up and patch a cluster but can't ship changes safely. With only Part 15: the team can ship changes against a cluster they don't understand operationally. When the cluster's underlying infra surprises them, they're flailing. Both 90-day plans must succeed; they compose.
+    Part 14 ch.17 is the **infrastructure-operability** 90-day plan: Terraform state, account baseline, cross-region DR rehearsal, version-bump cadence. It teaches the team to **own the cluster substrate**. Part 15 ch.12 is the **application-change** 90-day plan: CI/CD, image signing, multi-env promotion, rollback, feature flags, hotfix, incident response, ops cadence. It teaches the team to **own the deploy-and-operate loop**. With only Part 14: the team can stand up and patch a cluster but can't ship changes safely. With only Part 15: the team can ship changes against a cluster they don't understand operationally. When the cluster's underlying infra surprises them, they're flailing. Both 90-day plans must succeed; they compose.
 
-   </details>
+    </details>
 
 6. **On the Day 31 cutover the previous owner moves to secondary. On Day 60 their cluster-admin, Vault and CI tokens still work. Which control is missing, and how do you prove it is closed?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Day 1 access inventory and the Day 31 cutover were skipped, so privileged access outlived the handover. Standing access keeps working after the person has stopped owning the system, which is the first threat in this chapter's table. The fix is to cut that access on Day 31, leaving the secondary with no standing cluster access, and to rotate each secret the previous owner could read. Rotation matters because a revoked token does not help if the value was copied. The proof is an enumeration of every Kubernetes binding, EKS access entry, Vault entity and GitHub permission that names the previous owner, and it must come back empty. Each `kubectl auth can-i ... --as-group` check for a group they held must print `no`. The Vault audit log shows the rotations.
+    The Day 1 access inventory and the Day 31 cutover were skipped, so privileged access outlived the handover. Standing access keeps working after the person has stopped owning the system, which is the first threat in this chapter's table. The fix is to cut that access on Day 31, leaving the secondary with no standing cluster access, and to rotate each secret the previous owner could read. Rotation matters because a revoked token does not help if the value was copied. The proof is an enumeration of every Kubernetes binding, EKS access entry, Vault entity and GitHub permission that names the previous owner, and it must come back empty. Each `kubectl auth can-i ... --as-group` check for a group they held must print `no`. The Vault audit log shows the rotations.
 
-   </details>
+    </details>
 
 7. **Hands-on extension: clone the bookstore-platform repository as if you were a new team taking over, follow the Phase 1 (Days 1-30) checklist end-to-end. What do you measure to know Phase 1 succeeded?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The Phase 1 checklist outputs are concrete artifacts, not feelings: (1) the mental-model doc captures the cluster's topology (regions, NodePools, tenancy model) from memory; (2) the runbook index lists every file in `examples/bookstore-platform/runbooks/` with a one-line summary; (3) the on-call shadow log records 5 pages observed with their triage steps; (4) the secret-rotation walkthrough documents Vault auth flow without consulting docs; (5) the verification proof for every backup ("Velero schedule status: Completed, last 7 days, zero Errors"). Phase 1 succeeded if the Day 30 gate review answers "could I ack a P1 page at 3am and start the triage tree without paging someone else?" with a signed YES: the proof being able to walk through the runbook index from memory, not requiring the previous owner. If the gate is signed NO, schedule two more weeks of Phase 1; the calendar adjusts before the plan does.
+    The Phase 1 checklist outputs are concrete artifacts, not feelings: (1) the mental-model doc captures the cluster's topology (regions, NodePools, tenancy model) from memory; (2) the runbook index lists every file in `examples/bookstore-platform/runbooks/` with a one-line summary; (3) the on-call shadow log records 5 pages observed with their triage steps; (4) the secret-rotation walkthrough documents Vault auth flow without consulting docs; (5) the verification proof for every backup ("Velero schedule status: Completed, last 7 days, zero Errors"). Phase 1 succeeded if the Day 30 gate review answers "could I ack a P1 page at 3am and start the triage tree without paging someone else?" with a signed YES: the proof being able to walk through the runbook index from memory, not requiring the previous owner. If the gate is signed NO, schedule two more weeks of Phase 1; the calendar adjusts before the plan does.
 
-   </details>
+    </details>
 
 ## Further reading
 

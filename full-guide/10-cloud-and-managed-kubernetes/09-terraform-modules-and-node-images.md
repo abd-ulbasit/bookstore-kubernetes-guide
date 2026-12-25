@@ -2711,135 +2711,135 @@ The checklist for a module before a tag is cut:
 1. **A module's default sets the API endpoint to accept traffic from
    `0.0.0.0/0`. A caller who takes every default never sees that value. What
    catches it, and where should the fix go?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A test that plans the module on a mock provider with the default in place.
-   The multi-region copy of the module once had exactly this default, and the
-   lab's module turns it into a refusal: a `validation` block on the CIDR
-   variable rejects `0.0.0.0/0`, and the `open_world_cidr_is_refused` run uses
-   `expect_failures` to prove it still does (step 4). The fix goes in
-   `variables.tf`, so every caller gets the safe value and the refusal, not
-   only the callers who read the docs. The check refuses the literal string
-   and nothing wider: `::/0` and two half-ranges pass it, so a policy check on
-   the plan (10.07) still has a job. A linter does not catch this on its own:
-   the tflint terraform ruleset checks structure and documentation, and does
-   not know what an open CIDR means.
+    A test that plans the module on a mock provider with the default in place.
+    The multi-region copy of the module once had exactly this default, and the
+    lab's module turns it into a refusal: a `validation` block on the CIDR
+    variable rejects `0.0.0.0/0`, and the `open_world_cidr_is_refused` run uses
+    `expect_failures` to prove it still does (step 4). The fix goes in
+    `variables.tf`, so every caller gets the safe value and the refusal, not
+    only the callers who read the docs. The check refuses the literal string
+    and nothing wider: `::/0` and two half-ranges pass it, so a policy check on
+    the plan (10.07) still has a job. A linter does not catch this on its own:
+    the tflint terraform ruleset checks structure and documentation, and does
+    not know what an open CIDR means.
 
-   </details>
+    </details>
 
 2. **A bucket policy denies requests that are not sent over TLS. A test runs
    the policy against moto 5.2.7, and a plain-HTTP PutObject returns 403. Does
    that prove the condition is right? What would?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. moto enforces the Deny but ignores its Condition. A policy that denies
-   when the request is not TLS and a policy that denies when it is TLS both
-   return 403 to a plain-HTTP request. The emulator shows that the policy is
-   attached and that something is denied. It does not show that the condition
-   is right. Check the condition against the S3 example policies for
-   `aws:SecureTransport` ([S3 example bucket policies][s3-examples]), where
-   AWS would deny plain HTTP under the first policy and allow it under the
-   second. The check that settles it is a request to the real service.
+    No. moto enforces the Deny but ignores its Condition. A policy that denies
+    when the request is not TLS and a policy that denies when it is TLS both
+    return 403 to a plain-HTTP request. The emulator shows that the policy is
+    attached and that something is denied. It does not show that the condition
+    is right. Check the condition against the S3 example policies for
+    `aws:SecureTransport` ([S3 example bucket policies][s3-examples]), where
+    AWS would deny plain HTTP under the first policy and allow it under the
+    second. The check that settles it is a request to the real service.
 
-   </details>
+    </details>
 
 3. **A test asserts on an output that the module computes from its inputs. Why
    does that assertion work on a mock provider, when an assertion on a random
    ID would not?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A mock provider generates values only for computed attributes, and it fills
-   them with made-up values: a number is 0, a boolean is false, and a string
-   is a random eight-character string. A value the module computes from its
-   inputs is known at plan time, so the assertion checks the module's own
-   logic. A random ID comes from the mock, so an assertion on it would only
-   check the mock. See [mocking in `terraform test`][mocking].
+    A mock provider generates values only for computed attributes, and it fills
+    them with made-up values: a number is 0, a boolean is false, and a string
+    is a random eight-character string. A value the module computes from its
+    inputs is known at plan time, so the assertion checks the module's own
+    logic. A random ID comes from the mock, so an assertion on it would only
+    check the mock. See [mocking in `terraform test`][mocking].
 
-   </details>
+    </details>
 
 4. **The module's own tests read `../../`, the working tree. A consumer test
    calls the module from a git tag. What can the consumer test catch that the
    module's test cannot?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The module's test sees the files on disk, including files nobody committed,
-   and whatever is checked out. The consumer test sees only what the tag
-   holds. It catches a tag that leaves out a file, a tag that points at the
-   wrong content, and a source address that does not resolve for an outside
-   caller. The examples use `../../` on purpose, so the tests run the working
-   tree. The consumer root is the check that the tagged module works for a
-   caller who only has the tag. The source forms are in [module
-   sources][tfsources].
+    The module's test sees the files on disk, including files nobody committed,
+    and whatever is checked out. The consumer test sees only what the tag
+    holds. It catches a tag that leaves out a file, a tag that points at the
+    wrong content, and a source address that does not resolve for an outside
+    caller. The examples use `../../` on purpose, so the tests run the working
+    tree. The consumer root is the check that the tagged module works for a
+    caller who only has the tag. The source forms are in [module
+    sources][tfsources].
 
-   </details>
+    </details>
 
 5. **A release renames the output `kubeconfig_command` to `kubeconfig`. Every
    caller that reads the old name breaks. Which version bump does the release
    need?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A major bump. Under semantic versioning, removing or renaming an output is
-   a breaking change, and a minor bump tells callers they can upgrade without
-   changes. The lab makes this mistake on purpose in step 6: it renames the
-   output and tags a minor release, so the reader can see what a consumer
-   meets.
+    A major bump. Under semantic versioning, removing or renaming an output is
+    a breaking change, and a minor bump tells callers they can upgrade without
+    changes. The lab makes this mistake on purpose in step 6: it renames the
+    output and tags a minor release, so the reader can see what a consumer
+    meets.
 
-   </details>
+    </details>
 
 6. **What does `terraform-docs --output-check` protect, and what does its
    failure look like?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It protects the README from going stale. The generated text between the
-   `<!-- BEGIN_TF_DOCS -->` and `<!-- END_TF_DOCS -->` markers must match what
-   terraform-docs would write from the module's variables and outputs. With
-   `--output-check`, the command exits non-zero when the file would change, so
-   a check run in CI fails when someone adds an input and forgets to
-   regenerate the README. Step 3 of the lab shows that failure on purpose. The
-   inject mode and the markers are described in the [terraform-docs output
-   reference][tfdocs-output].
+    It protects the README from going stale. The generated text between the
+    `<!-- BEGIN_TF_DOCS -->` and `<!-- END_TF_DOCS -->` markers must match what
+    terraform-docs would write from the module's variables and outputs. With
+    `--output-check`, the command exits non-zero when the file would change, so
+    a check run in CI fails when someone adds an input and forgets to
+    regenerate the README. Step 3 of the lab shows that failure on purpose. The
+    inject mode and the markers are described in the [terraform-docs output
+    reference][tfdocs-output].
 
-   </details>
+    </details>
 
 7. **OpenTofu needs `mock_resource` blocks with ARN defaults. Terraform passes
    the same file without them. Why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   OpenTofu fills a computed string with a random string at plan time. The AWS
-   provider rejects a random string as an ARN, so the plan fails. Terraform
-   leaves those values unknown at plan time, so the same file passes. A
-   `mock_resource` block with a default ARN gives OpenTofu a value the
-   provider accepts. Without the defaults, the lab measured three invalid-ARN
-   errors and one failed run (step 12b).
+    OpenTofu fills a computed string with a random string at plan time. The AWS
+    provider rejects a random string as an ARN, so the plan fails. Terraform
+    leaves those values unknown at plan time, so the same file passes. A
+    `mock_resource` block with a default ARN gives OpenTofu a value the
+    provider accepts. Without the defaults, the lab measured three invalid-ARN
+    errors and one failed run (step 12b).
 
-   </details>
+    </details>
 
 8. **A stack calls `grantRead` once on a bucket. What does `cdk synth` show
    that the program does not?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The IAM actions the call grants. The synthesised policy carries
-   `s3:GetObject*`, `s3:GetBucket*` and `s3:List*`, which is wider than the
-   one-line call suggests. The Terraform role in the lab grants only
-   `s3:GetObject` for the same purpose. A reviewer reads the template for the
-   policy that ships, not the program. The helper is described in the
-   [CDK `Bucket` reference][cdk-bucket], and step 16 of the lab shows the
-   template.
+    The IAM actions the call grants. The synthesised policy carries
+    `s3:GetObject*`, `s3:GetBucket*` and `s3:List*`, which is wider than the
+    one-line call suggests. The Terraform role in the lab grants only
+    `s3:GetObject` for the same purpose. A reviewer reads the template for the
+    policy that ships, not the program. The helper is described in the
+    [CDK `Bucket` reference][cdk-bucket], and step 16 of the lab shows the
+    template.
 
-   </details>
+    </details>
 
 9. **The second run of the playbook changes nothing. What does that show, and
    what would make a command task fail the same check?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Idempotence: running the same playbook again leaves the host in the state
-   the first run left it. In the lab, the task that applies the value reads
-   the live value first, and it is skipped on the second run because the value
-   already matches. A command task that runs its command every time reports a
-   change on every run, even when its result is right, so it fails this check.
-   Step 20 shows both runs.
+    Idempotence: running the same playbook again leaves the host in the state
+    the first run left it. In the lab, the task that applies the value reads
+    the live value first, and it is skipped on the second run because the value
+    already matches. A command task that runs its command every time reports a
+    change on every run, even when its result is right, so it fails this check.
+    Step 20 shows both runs.
 
-   </details>
+    </details>
 
 10. **Which of Packer, cloud-init and Ansible runs on every boot of a host?**
     <details><summary>Show answer</summary>

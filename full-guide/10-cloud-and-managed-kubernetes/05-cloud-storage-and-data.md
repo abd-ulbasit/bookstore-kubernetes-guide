@@ -1419,94 +1419,94 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Why is `volumeBindingMode: WaitForFirstConsumer` mandatory for zonal disks like EBS gp3?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A zonal disk lives in exactly one AZ. With the default `Immediate` binding, the provisioner creates the disk before the scheduler picks a node, so the disk lands in a random AZ, and if the Pod's scheduling constraints (anti-affinity, taints) force it to a *different* AZ, the Pod is unschedulable forever. `WaitForFirstConsumer` defers provisioning until the scheduler has chosen a node, then provisions the disk in that node's AZ. Same outcome, Pod + disk in the same AZ, but reached deterministically.
+    A zonal disk lives in exactly one AZ. With the default `Immediate` binding, the provisioner creates the disk before the scheduler picks a node, so the disk lands in a random AZ, and if the Pod's scheduling constraints (anti-affinity, taints) force it to a *different* AZ, the Pod is unschedulable forever. `WaitForFirstConsumer` defers provisioning until the scheduler has chosen a node, then provisions the disk in that node's AZ. Same outcome, Pod + disk in the same AZ, but reached deterministically.
 
-   </details>
+    </details>
 
 2. **Your Postgres StatefulSet Pod-0 was running on a node in `us-east-1a`. The node died and the Pod is now Pending with a "node affinity / volume affinity" error. What happened and what are your options?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The Pod's PVC is bound to an EBS volume in `us-east-1a`. The Pod can only be scheduled to a node in `us-east-1a`, and right now there is no such node (the autoscaler hasn't replaced it yet, or the AZ has zero healthy nodes). Options: (a) wait: Cluster Autoscaler/Karpenter spins up a new node in `us-east-1a` and the Pod reschedules; (b) if the AZ is actually down, you must restore from a snapshot into a different AZ: the original disk is unreachable; (c) longer-term, use a regional persistent disk on GKE, or run an operator (CloudNativePG) that handles failover by promoting a replica in a healthy AZ.
+    The Pod's PVC is bound to an EBS volume in `us-east-1a`. The Pod can only be scheduled to a node in `us-east-1a`, and right now there is no such node (the autoscaler hasn't replaced it yet, or the AZ has zero healthy nodes). Options: (a) wait: Cluster Autoscaler/Karpenter spins up a new node in `us-east-1a` and the Pod reschedules; (b) if the AZ is actually down, you must restore from a snapshot into a different AZ: the original disk is unreachable; (c) longer-term, use a regional persistent disk on GKE, or run an operator (CloudNativePG) that handles failover by promoting a replica in a healthy AZ.
 
-   </details>
+    </details>
 
 3. **Your gp3 StorageClass sets `iops: "16000"`, but the workload stalls at about 3,000 IOPS. What do you check?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A gp3 volume includes a baseline of 3,000 IOPS and 125 MiB/s in the price,
-   and provisioned IOPS above that baseline is billed
-   ([AWS gp3 volumes](https://docs.aws.amazon.com/ebs/latest/userguide/general-purpose.html),
-   checked 2026-10-31). A throttle at 3,000 suggests the provisioned value never
-   reached the volume. Check the volume's provisioned IOPS in the EC2 console or
-   with `describe-volumes`. Then check whether the workload is limited by
-   throughput (MiB/s, set by the `throughput` parameter) rather than IOPS.
+    A gp3 volume includes a baseline of 3,000 IOPS and 125 MiB/s in the price,
+    and provisioned IOPS above that baseline is billed
+    ([AWS gp3 volumes](https://docs.aws.amazon.com/ebs/latest/userguide/general-purpose.html),
+    checked 2026-10-31). A throttle at 3,000 suggests the provisioned value never
+    reached the volume. Check the volume's provisioned IOPS in the EC2 console or
+    with `describe-volumes`. Then check whether the workload is limited by
+    throughput (MiB/s, set by the `throughput` parameter) rather than IOPS.
 
-   </details>
+    </details>
 
 4. **Hands-on: take a `VolumeSnapshot` of a Bookstore Postgres PVC, then provision a new PVC from that snapshot in a *different* AZ. Read the data back. What restriction did you have to plan around?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   EBS snapshots are region-scoped (AWS: "constrained to the Region in which they were created"), so you can restore them into any AZ in the same Region. A copy takes them to another Region. That is the property that makes AZ-failure recovery work: you take a snapshot in `us-east-1a`, the AZ fails, you restore into `us-east-1b`, the new PVC's underlying volume is in `us-east-1b`, and the Pod schedules there. The pattern is the foundation for the [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) DR drill.
+    EBS snapshots are region-scoped (AWS: "constrained to the Region in which they were created"), so you can restore them into any AZ in the same Region. A copy takes them to another Region. That is the property that makes AZ-failure recovery work: you take a snapshot in `us-east-1a`, the AZ fails, you restore into `us-east-1b`, the new PVC's underlying volume is in `us-east-1b`, and the Pod schedules there. The pattern is the foundation for the [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) DR drill.
 
-   </details>
+    </details>
 
 5. **A teammate wants to share the Postgres snapshot with a staging account so that staging can restore it. The volume uses a customer-managed key. They share the snapshot with the staging account ID and nothing else. What happens, and what should they do?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The share is allowed, because an encrypted snapshot can be shared privately with named accounts. Staging still cannot restore from it, because AWS requires the customer-managed key to be shared with that account as well. That is a second, separate grant, so check the key policy and keep it limited to the staging account. Make sure the snapshot is never public: AWS refuses public sharing of encrypted snapshots, and a share gives the account all of the data ([AWS snapshot sharing](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-modifying-snapshot-permissions.html), checked 2026-10-31).
+    The share is allowed, because an encrypted snapshot can be shared privately with named accounts. Staging still cannot restore from it, because AWS requires the customer-managed key to be shared with that account as well. That is a second, separate grant, so check the key policy and keep it limited to the staging account. Make sure the snapshot is never public: AWS refuses public sharing of encrypted snapshots, and a share gives the account all of the data ([AWS snapshot sharing](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-modifying-snapshot-permissions.html), checked 2026-10-31).
 
-   </details>
+    </details>
 
 6. **Twelve replicas each open a pool of 10 connections to a database with
    `max_connections = 100` and the default 3 superuser slots. Does the budget
    fit? What changes with a pooler, and with a 25 percent rolling-update
    surge?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   In steady state, 12 x 10 = 120 connections are wanted, and 100 - 3 = 97 are
-   open to a non-superuser role. It does not fit. A 25 percent `maxSurge` adds
-   3 Pods, so the rollout peaks at 15 x 10 = 150. A pooler
-   decouples the server side from the client count: with
-   `default_pool_size: "10"` the database sees at most 10 connections for each
-   user and database pair, per pooler instance, however many clients connect.
-   The server-side total is that 10 times the user and database pairs times
-   the pooler instances, plus the pooler's own connections. That total is not
-   capped unless `max_db_connections` is set, and its default 0 means
-   unlimited [6]. In the lab, 32 client connections held 3 server connections
-   for `app`, plus 3 of the pooler's own.
+    In steady state, 12 x 10 = 120 connections are wanted, and 100 - 3 = 97 are
+    open to a non-superuser role. It does not fit. A 25 percent `maxSurge` adds
+    3 Pods, so the rollout peaks at 15 x 10 = 150. A pooler
+    decouples the server side from the client count: with
+    `default_pool_size: "10"` the database sees at most 10 connections for each
+    user and database pair, per pooler instance, however many clients connect.
+    The server-side total is that 10 times the user and database pairs times
+    the pooler instances, plus the pooler's own connections. That total is not
+    capped unless `max_db_connections` is set, and its default 0 means
+    unlimited [6]. In the lab, 32 client connections held 3 server connections
+    for `app`, plus 3 of the pooler's own.
 
-   </details>
+    </details>
 
 7. **The client that read its password into an environment variable failed 34
    of 35 attempts after a change. The client that rereads the mounted file
    failed for about a minute or more. Why does the first never recover, and
    why does the second fail at all?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   An environment variable is set when the process starts, so the process keeps
-   the old value until it restarts. The lab's env reader passed again only
-   after a restart. The file reader reads the file each time, so it can pick up
-   the new password. A Secret volume updates only after the kubelet's sync
-   delay, so until then the file still holds the old password and logins fail.
-   The client's fix is to reread on an authentication failure and back off
-   while the file catches up.
+    An environment variable is set when the process starts, so the process keeps
+    the old value until it restarts. The lab's env reader passed again only
+    after a restart. The file reader reads the file each time, so it can pick up
+    the new password. A Secret volume updates only after the kubelet's sync
+    delay, so until then the file still holds the old password and logins fail.
+    The client's fix is to reread on an authentication failure and back off
+    while the file catches up.
 
-   </details>
+    </details>
 
 8. **A connection string says `sslmode=prefer`, and the provider's CA bundle is
    on disk. What does the client verify, and which setting gives protection
    against a man in the middle?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Nothing that stops a man in the middle. `prefer` tries SSL first and falls
-   back to plaintext when the SSL attempt fails. The lab's `prefer` run with a
-   wrong CA file connected with `ssl=false`. For protection, use
-   `sslmode=verify-full` with `sslrootcert` set to the root CA file. That checks
-   the chain, and it checks that the host name matches the certificate.
+    Nothing that stops a man in the middle. `prefer` tries SSL first and falls
+    back to plaintext when the SSL attempt fails. The lab's `prefer` run with a
+    wrong CA file connected with `ssl=false`. For protection, use
+    `sslmode=verify-full` with `sslrootcert` set to the root CA file. That checks
+    the chain, and it checks that the host name matches the certificate.
 
-   </details>
+    </details>
 
 ## Further reading
 

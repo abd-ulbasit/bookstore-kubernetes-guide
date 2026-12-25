@@ -3528,92 +3528,92 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **Metrics show catalog's p95 latency tripled to 800ms. Logs show the affected requests but no obvious cause. What does a trace tell you that those two cannot?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A trace shows the **single causal call graph for one slow request** (which span took the time: the orders Postgres write, the RabbitMQ publish, the payments-worker, the DNS lookup, the TLS handshake). Metrics are aggregates (every request mixed together), logs are one-event-at-a-time (no causal join across services). Tracing is the only pillar that answers "for *this* slow request, where did the time actually go?" See §Why this exists.
+    A trace shows the **single causal call graph for one slow request** (which span took the time: the orders Postgres write, the RabbitMQ publish, the payments-worker, the DNS lookup, the TLS handshake). Metrics are aggregates (every request mixed together), logs are one-event-at-a-time (no causal join across services). Tracing is the only pillar that answers "for *this* slow request, where did the time actually go?" See §Why this exists.
 
-   </details>
+    </details>
 
 2. **Service A calls Service B, but the trace in Jaeger shows two **disconnected** single-service traces instead of one. What's the most likely cause?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Context propagation is missing: A's HTTP client isn't injecting the `traceparent` header on the outbound call, so B sees no parent context and starts a fresh trace. The fix is to use OTel auto-instrumented HTTP clients (e.g. `otelhttp.NewTransport` in Go) on both sides; auto-instrumentation handles the inject/extract automatically. For async hops (RabbitMQ) the same rule applies but the context rides in **message headers**.
+    Context propagation is missing: A's HTTP client isn't injecting the `traceparent` header on the outbound call, so B sees no parent context and starts a fresh trace. The fix is to use OTel auto-instrumented HTTP clients (e.g. `otelhttp.NewTransport` in Go) on both sides; auto-instrumentation handles the inject/extract automatically. For async hops (RabbitMQ) the same rule applies but the context rides in **message headers**.
 
-   </details>
+    </details>
 
 3. **The team wants to keep tracing costs low and proposes head-sampling 1% of all traces. What's the operational problem and what's the better default?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Head sampling decides at the trace's **first** span, *before* it knows whether the trace will error or be slow. With 1% head sampling, you sample 99% of errored/slow traces *out*, exactly the ones you need for debugging. **Tail sampling** in the Collector buffers all spans, sees the final trace, and keeps 100% of errors + slow + 1% of the rest: the same ~1% volume but the *useful* 1%. Operationally pricier (Collector RAM), debuggingly invaluable.
+    Head sampling decides at the trace's **first** span, *before* it knows whether the trace will error or be slow. With 1% head sampling, you sample 99% of errored/slow traces *out*, exactly the ones you need for debugging. **Tail sampling** in the Collector buffers all spans, sees the final trace, and keeps 100% of errors + slow + 1% of the rest: the same ~1% volume but the *useful* 1%. Operationally pricier (Collector RAM), debuggingly invaluable.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: break propagation visibly. With the OTel SDK installed in two services, deliberately remove `otelhttp.NewTransport` from the client. Make a request. What does the Tempo/Jaeger UI show, and what does each service's logs `trace_id` field show?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   The UI shows **two separate single-span traces** with different `trace_id`s instead of one trace with two spans. The logs from service A and service B will carry different `trace_id` values, so you cannot join them in Grafana. Re-add the transport, redo the request: one trace, both services' logs share the `trace_id`. This is the visible test of "tracing without propagation is broken tracing."
+    The UI shows **two separate single-span traces** with different `trace_id`s instead of one trace with two spans. The logs from service A and service B will carry different `trace_id` values, so you cannot join them in Grafana. Re-add the transport, redo the request: one trace, both services' logs share the `trace_id`. This is the visible test of "tracing without propagation is broken tracing."
 
-   </details>
+    </details>
 
 5. **You're considering writing your own custom HTTP header for trace propagation. Why is the W3C `traceparent` standard better?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `traceparent` is a vendor-neutral cross-language standard (W3C Trace Context recommendation), so a Go service, a Python service, a Java service, and any cloud-managed gateway/mesh on the path all inject and extract it correctly without custom code or vendor lock-in. A custom header works only inside your codebase; every external hop (CDN, API gateway, third-party SaaS) strips it. Trace propagation is exactly the place to lean on a standard, not invent.
+    `traceparent` is a vendor-neutral cross-language standard (W3C Trace Context recommendation), so a Go service, a Python service, a Java service, and any cloud-managed gateway/mesh on the path all inject and extract it correctly without custom code or vendor lock-in. A custom header works only inside your codebase; every external hop (CDN, API gateway, third-party SaaS) strips it. Trace propagation is exactly the place to lean on a standard, not invent.
 
-   </details>
+    </details>
 
 6. **A developer adds the customer's email address to a new span attribute named `contact`. The Collector rules in this chapter are unchanged. Does the address reach Tempo, and what should change?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   No. The `contact` key is not in the `allowed_keys` list, so the `redaction` processor removes the attribute before it checks any value, and the address never leaves the Collector. The list is written to fail closed: a key nobody names is dropped. The cost is keeping the list current, so a service that needs a new attribute adds its key on purpose. The list does not inspect values under the keys it keeps. A developer who writes the address into `note` would still pass it through, because `note` is kept and the email pattern is not in `blocked_values`. So the service should not write the address into a span at all; an order ID serves the same purpose.
+    No. The `contact` key is not in the `allowed_keys` list, so the `redaction` processor removes the attribute before it checks any value, and the address never leaves the Collector. The list is written to fail closed: a key nobody names is dropped. The cost is keeping the list current, so a service that needs a new attribute adds its key on purpose. The list does not inspect values under the keys it keeps. A developer who writes the address into `note` would still pass it through, because `note` is kept and the email pattern is not in `blocked_values`. So the service should not write the address into a span at all; an order ID serves the same purpose.
 
-   </details>
+    </details>
 
 7. **Why is `flat` high for `compress/flate` but `cum` highest for the HTTP
    handler?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Answer from the two tables in step 8c. `flat` is the time spent inside the
-   function itself. `compress/flate.(*compressor).findMatch` has the largest
-   flat share in the table, 16.78%. `cum` counts the time a function is on
-   the stack, including the functions it calls. `net/http.(*conn).serve` has a
-   flat value of 0 and a cum of 80.02%, because it runs no code of its own in
-   those samples and calls the handler chain below it. Read `flat` to find
-   the function that spends the time, and `cum` to find the path it went
-   through.
+    Answer from the two tables in step 8c. `flat` is the time spent inside the
+    function itself. `compress/flate.(*compressor).findMatch` has the largest
+    flat share in the table, 16.78%. `cum` counts the time a function is on
+    the stack, including the functions it calls. `net/http.(*conn).serve` has a
+    flat value of 0 and a cum of 80.02%, because it runs no code of its own in
+    those samples and calls the handler chain below it. Read `flat` to find
+    the function that spends the time, and `cum` to find the path it went
+    through.
 
-   </details>
+    </details>
 
 8. **A teammate wants `/debug/pprof` on the service's public Ingress, so that
    profiles are easy to fetch. What do you say, and what do you use instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Say no. pprof is an admin interface: it shows the program's code paths, and
-   a heap profile shows where it allocates. The Go pages carry no warning
-   about this, so the rule is the guide's own, not an upstream claim. Admit
-   only the scraper to the pprof port with a NetworkPolicy, and let people
-   use `kubectl port-forward`, which RBAC controls through the
-   `pods/portforward` permission. Step 8f shows it working. A Pod in another
-   namespace timed out against the port. After one extra policy admitted it,
-   the same request returned 200. After that policy was deleted, the request
-   timed out again. A NetworkPolicy refusal is a silent timeout, not an HTTP
-   error, so a timeout is what to look for.
+    Say no. pprof is an admin interface: it shows the program's code paths, and
+    a heap profile shows where it allocates. The Go pages carry no warning
+    about this, so the rule is the guide's own, not an upstream claim. Admit
+    only the scraper to the pprof port with a NetworkPolicy, and let people
+    use `kubectl port-forward`, which RBAC controls through the
+    `pods/portforward` permission. Step 8f shows it working. A Pod in another
+    namespace timed out against the port. After one extra policy admitted it,
+    the same request returned 200. After that policy was deleted, the request
+    timed out again. A NetworkPolicy refusal is a silent timeout, not an HTTP
+    error, so a timeout is what to look for.
 
-   </details>
+    </details>
 
 9. **With `routing_key: service`, why does a tail sampler keep only half
    of some error traces? (Step 9c.)**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `service` sends every span of one service name to the same gateway, so the
-   spans of one trace are spread over the gateways by service. Each gateway's
-   tail sampler decides on the spans it holds. The gateway that holds only the
-   OK client span sees no error and drops it. The gateway that holds the
-   server span with the error keeps that one span, so the kept trace is half a
-   trace. Step 9c counted 3 traces kept whole and 4 kept with one span. Route
-   by trace ID, so that each trace is decided in one place.
+    `service` sends every span of one service name to the same gateway, so the
+    spans of one trace are spread over the gateways by service. Each gateway's
+    tail sampler decides on the spans it holds. The gateway that holds only the
+    OK client span sees no error and drops it. The gateway that holds the
+    server span with the error keeps that one span, so the kept trace is half a
+    trace. Step 9c counted 3 traces kept whole and 4 kept with one span. Route
+    by trace ID, so that each trace is decided in one place.
 
-   </details>
+    </details>
 
 10. **During a gateway outage the agents' sent counter rose from 28 to 56,
     with no failures and an empty queue. After the gateways came back they

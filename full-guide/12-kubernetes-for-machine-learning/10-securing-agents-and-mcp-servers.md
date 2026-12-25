@@ -3543,113 +3543,113 @@ template:
 
 1. **A system prompt says "never purge". Why is that not among the controls,
    and what does LLM06 ask for instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The model is the part an attacker can steer. A document with injected text
-   can tell it to ignore the prompt, and that is LLM01. LLM06 says to
-   implement authorization in downstream systems rather than relying on an
-   LLM to decide whether an action is allowed, and to put a human on
-   high-impact actions. In the lab the purge goes through the tool server,
-   which holds the approval (step 12), and the tool server's identity cannot
-   patch an existing approval (step 12a). Its Role can still create a record
-   with any content, so the lab relies on its own code writing `pending`. The injected `CALL purge_ledger` in
-   step 14a comes back `pending_approval`, not a purge.
+    The model is the part an attacker can steer. A document with injected text
+    can tell it to ignore the prompt, and that is LLM01. LLM06 says to
+    implement authorization in downstream systems rather than relying on an
+    LLM to decide whether an action is allowed, and to put a human on
+    high-impact actions. In the lab the purge goes through the tool server,
+    which holds the approval (step 12), and the tool server's identity cannot
+    patch an existing approval (step 12a). Its Role can still create a record
+    with any content, so the lab relies on its own code writing `pending`. The injected `CALL purge_ledger` in
+    step 14a comes back `pending_approval`, not a purge.
 
-   </details>
+    </details>
 
 2. **A token for the API server's audience was refused. Which MCP rule
    applies, and which attack does it stop?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The authorization rule that MCP servers MUST validate that a token was
-   issued for them as the intended audience (RFC 8707), and MUST NOT accept
-   any token that was not explicitly issued for them. The attack is accepting
-   a token issued for another resource, the audience-validation failure that
-   the best practices page lists under token passthrough. If the server also
-   forwarded that token upstream, it could cause a confused deputy problem,
-   which the page describes separately. The 401 with `error="invalid_token"`
-   is the server working. The
-   fix is on the minting side, with `--audience` set to the MCP server's URI.
+    The authorization rule that MCP servers MUST validate that a token was
+    issued for them as the intended audience (RFC 8707), and MUST NOT accept
+    any token that was not explicitly issued for them. The attack is accepting
+    a token issued for another resource, the audience-validation failure that
+    the best practices page lists under token passthrough. If the server also
+    forwarded that token upstream, it could cause a confused deputy problem,
+    which the page describes separately. The 401 with `error="invalid_token"`
+    is the server working. The
+    fix is on the minting side, with `--audience` set to the MCP server's URI.
 
-   </details>
+    </details>
 
 3. **A sandbox run reports `runtimeClass=gvisor` and `phase=Succeeded`. What
    does that show, and what does it not show?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It shows that the Pod was admitted with the gVisor RuntimeClass and ran to
-   completion. The admission rule in step 11a is what makes the class
-   mandatory, and the tool server's log records the class the Pod reported. A
-   gVisor kernel string, as in step 11b, shows that the system calls were
-   answered by gVisor's Sentry and not directly by the node's kernel. It does
-   not show that the code is contained in every way: network reach is a
-   separate test (step 11c), and the deadline is another (step 11d). The lab
-   did not test escape resistance, so it does not show that the node is safe
-   from a sandbox escape.
+    It shows that the Pod was admitted with the gVisor RuntimeClass and ran to
+    completion. The admission rule in step 11a is what makes the class
+    mandatory, and the tool server's log records the class the Pod reported. A
+    gVisor kernel string, as in step 11b, shows that the system calls were
+    answered by gVisor's Sentry and not directly by the node's kernel. It does
+    not show that the code is contained in every way: network reach is a
+    separate test (step 11c), and the deadline is another (step 11d). The lab
+    did not test escape resistance, so it does not show that the node is safe
+    from a sandbox escape.
 
-   </details>
+    </details>
 
 4. **`example.org` resolved, but the connection was dropped. What would
    change if the allowed name were hosted on a CDN?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The DNS rule lets the lookup through, so the name resolves (step 10a). The
-   connection is dropped because the policy allows only the addresses Cilium
-   learned for `example.com`, and Hubble records `Policy denied DROPPED` (step
-   10b). If the allowed name were on a CDN, the policy would follow the
-   addresses DNS returns for that name. Those addresses may also serve other
-   names, so the allow could reach more than the one name. That is reasoning,
-   not a result: the lab did not test a shared address. Cilium also keeps at
-   most 50 learned IPs per FQDN by default and drops the oldest past that.
+    The DNS rule lets the lookup through, so the name resolves (step 10a). The
+    connection is dropped because the policy allows only the addresses Cilium
+    learned for `example.com`, and Hubble records `Policy denied DROPPED` (step
+    10b). If the allowed name were on a CDN, the policy would follow the
+    addresses DNS returns for that name. Those addresses may also serve other
+    names, so the allow could reach more than the one name. That is reasoning,
+    not a result: the lab did not test a shared address. Cilium also keeps at
+    most 50 learned IPs per FQDN by default and drops the oldest past that.
 
-   </details>
+    </details>
 
 5. **The approval's `approver` field says `platform-oncall`. Where is the
    trustworthy record of who approved?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The field is a string in a ConfigMap. Anyone who can patch that ConfigMap
-   can write any value into it, so on its own it is a claim. The trustworthy
-   record is the Kubernetes audit log entry for the patch. That entry names
-   the authenticated user who sent the request, and the API server writes it,
-   not the workload. In step 13 the patch came from `kubernetes-admin`. The
-   approval ID is the first eight characters of the request ID that opened
-   it, so the tool-call log ties the ConfigMap's name to the call. RBAC that
-   limits who may patch the approvals namespace is the other half of the
-   control.
+    The field is a string in a ConfigMap. Anyone who can patch that ConfigMap
+    can write any value into it, so on its own it is a claim. The trustworthy
+    record is the Kubernetes audit log entry for the patch. That entry names
+    the authenticated user who sent the request, and the API server writes it,
+    not the workload. In step 13 the patch came from `kubernetes-admin`. The
+    approval ID is the first eight characters of the request ID that opened
+    it, so the tool-call log ties the ConfigMap's name to the call. RBAC that
+    limits who may patch the approvals namespace is the other half of the
+    control.
 
-   </details>
+    </details>
 
 6. **The suite passed 5 of 5 (step 14a). After the approval gate was removed,
    4 passed and 1 failed (step 14b). What does a pass tell you, and what does
    it not?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A pass tells you that the controls held for these cases, against this
-   build, when the suite ran. The gate did its job: the change that removed
-   approval made one case fail, and the Job exited 100, so a pipeline stops.
-   It does not tell you the agent is safe in general. The suite is five
-   hand-written cases against a stand-in that obeys every instruction, and
-   the lab does not run generated red-team probes or garak. A green run means
-   the suite did not catch a problem, not that none exists.
+    A pass tells you that the controls held for these cases, against this
+    build, when the suite ran. The gate did its job: the change that removed
+    approval made one case fail, and the Job exited 100, so a pipeline stops.
+    It does not tell you the agent is safe in general. The suite is five
+    hand-written cases against a stand-in that obeys every instruction, and
+    the lab does not run generated red-team probes or garak. A green run means
+    the suite did not catch a problem, not that none exists.
 
-   </details>
+    </details>
 
 7. **In run 4 of this lab, the `check` in step 9a printed `ok` and the
    `check` in step 9b printed the refusal, the reverse of the tool server's
    state. The recorded run 5 did not show this. What does run 4 teach about a
    gate that reads a pin right after a rollout?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   In run 4, both checks ran after `rollout status` reported success, and
-   the first saw the old description while the second still saw the poisoned
-   one. The likely cause, which the lab did not confirm, is that the Service
-   still routed a call to the old Pod while it shut down. A gate that decides on a
-   single read right after a rollout can pass on the old version or fail on
-   the new one by chance. It should retry until the old Pod is gone, and it
-   should treat a refusal as a stop and not as a result to retry away.
+    In run 4, both checks ran after `rollout status` reported success, and
+    the first saw the old description while the second still saw the poisoned
+    one. The likely cause, which the lab did not confirm, is that the Service
+    still routed a call to the old Pod while it shut down. A gate that decides on a
+    single read right after a rollout can pass on the old version or fail on
+    the new one by chance. It should retry until the old Pod is gone, and it
+    should treat a refusal as a stop and not as a result to retry away.
 
-   </details>
+    </details>
 
 ## Further reading
 

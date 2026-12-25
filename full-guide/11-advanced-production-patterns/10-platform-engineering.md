@@ -3141,110 +3141,110 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **What is the difference between Crossplane and a Terraform module that provisions the same RDS instance?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Terraform is *imperative-from-plan*: you run `terraform apply` and the engine reconciles once. Crossplane is *continuous reconciliation*: the `Provider` controller watches the cloud resource and drifts it back if someone changes it via the console, like a Deployment controller for cloud infra. Crossplane also stores the desired state as Kubernetes objects, so RBAC, GitOps, and the same controller patterns apply uniformly. Terraform wins for bootstrapping the cluster (you need *something* to make the cluster before Crossplane can run). Crossplane wins for day-2 self-service inside the cluster.
+    Terraform is *imperative-from-plan*: you run `terraform apply` and the engine reconciles once. Crossplane is *continuous reconciliation*: the `Provider` controller watches the cloud resource and drifts it back if someone changes it via the console, like a Deployment controller for cloud infra. Crossplane also stores the desired state as Kubernetes objects, so RBAC, GitOps, and the same controller patterns apply uniformly. Terraform wins for bootstrapping the cluster (you need *something* to make the cluster before Crossplane can run). Crossplane wins for day-2 self-service inside the cluster.
 
-   </details>
+    </details>
 
 2. **A developer needs an S3 bucket. The platform team built a `BookstoreTenant` XRD that creates a namespace + RBAC + Postgres + quota, but no S3 bucket. How does the developer get a bucket, and what's the trade-off in extending the XRD vs adding a separate `Bucket` claim?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Two options: (a) **Extend the XRD** to include an optional `spec.buckets[]` field. Composition adds an S3 `Bucket` Composite Resource per declared bucket. Pros: single declarative tenant manifest. Cons: every change to the XRD requires versioned migration, more coupling. (b) **Add a separate XRD `BookstoreBucket`**: developers create both objects independently. Pros: smaller blast radius per change, easier to evolve. Cons: developers must compose them themselves. The platform-engineering discipline: extend the XRD when the resource is *always* needed; add a separate claim when it's optional. The Backstage scaffolder template can render both shapes from one developer-facing form.
+    Two options: (a) **Extend the XRD** to include an optional `spec.buckets[]` field. Composition adds an S3 `Bucket` Composite Resource per declared bucket. Pros: single declarative tenant manifest. Cons: every change to the XRD requires versioned migration, more coupling. (b) **Add a separate XRD `BookstoreBucket`**: developers create both objects independently. Pros: smaller blast radius per change, easier to evolve. Cons: developers must compose them themselves. The platform-engineering discipline: extend the XRD when the resource is *always* needed; add a separate claim when it's optional. The Backstage scaffolder template can render both shapes from one developer-facing form.
 
-   </details>
+    </details>
 
 3. **The "platform as a product" framing means measuring adoption. What three metrics would you track?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   (1) **Adoption**: number of teams/services using the golden path vs going
-   around it (e.g. `kubectl apply -f` vs Backstage scaffolder;
-   `BookstoreTenant` count). The [adoption
-   section](#adoption-the-maturity-model-and-the-operating-model) computes
-   it from policy reports, not from labels. (2) **DORA**: deployment
-   frequency, change lead time, change fail rate, and failed deployment
-   recovery time (formerly MTTR, renamed in 2023). Does the platform make
-   these better than self-managed teams? (3) **Cognitive load**: developer
-   survey + support-ticket volume per service-team: is the platform reducing
-   the burden of running Kubernetes, or has it just moved the burden? A
-   platform that nobody adopts is failing regardless of how clever the
-   architecture is.
+    (1) **Adoption**: number of teams/services using the golden path vs going
+    around it (e.g. `kubectl apply -f` vs Backstage scaffolder;
+    `BookstoreTenant` count). The [adoption
+    section](#adoption-the-maturity-model-and-the-operating-model) computes
+    it from policy reports, not from labels. (2) **DORA**: deployment
+    frequency, change lead time, change fail rate, and failed deployment
+    recovery time (formerly MTTR, renamed in 2023). Does the platform make
+    these better than self-managed teams? (3) **Cognitive load**: developer
+    survey + support-ticket volume per service-team: is the platform reducing
+    the burden of running Kubernetes, or has it just moved the burden? A
+    platform that nobody adopts is failing regardless of how clever the
+    architecture is.
 
-   </details>
+    </details>
 
 4. **Hands-on: write a Crossplane XRD `BookstoreTenant` with one field `spec.tier: free|premium`. Author a Composition that creates Namespace + ResourceQuota where `premium` gets 4 CPU and `free` gets 1 CPU. Apply two tenants, one of each tier. What does drift detection look like if you `kubectl edit` the ResourceQuota directly?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Crossplane reconciles the ResourceQuota back to what the Composition declared; your `kubectl edit` change is reverted on the provider's next poll (10 minutes by default for provider-kubernetes). The reconciler reads the XR's `spec.tier`, renders the desired ResourceQuota, and patches the live object back. This is "infrastructure has a controller now"; drift is rejected without a CI bot. The only way to change the quota is to change the tier (or the Composition logic), which is what the platform team intended.
+    Crossplane reconciles the ResourceQuota back to what the Composition declared; your `kubectl edit` change is reverted on the provider's next poll (10 minutes by default for provider-kubernetes). The reconciler reads the XR's `spec.tier`, renders the desired ResourceQuota, and patches the live object back. This is "infrastructure has a controller now"; drift is rejected without a CI bot. The only way to change the quota is to change the tier (or the Composition logic), which is what the platform team intended.
 
-   </details>
+    </details>
 
 5. **When is platform engineering the wrong choice for an organisation?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   When (a) the engineering org is small enough that one cluster + a shared README is cheaper than building and maintaining XRDs + Backstage; (b) the workloads are too heterogeneous for a golden path to be useful (every service is bespoke); (c) the platform team can't sustain investment: a half-built platform is worse than no platform because it adds an abstraction that breaks. The signal that platform engineering is *right*: multiple service teams asking for the same thing repeatedly (Postgres + bucket + namespace + RBAC), with enough scale that one-off provisioning is the constraint. Don't build a platform nobody asked for.
+    When (a) the engineering org is small enough that one cluster + a shared README is cheaper than building and maintaining XRDs + Backstage; (b) the workloads are too heterogeneous for a golden path to be useful (every service is bespoke); (c) the platform team can't sustain investment: a half-built platform is worse than no platform because it adds an abstraction that breaks. The signal that platform engineering is *right*: multiple service teams asking for the same thing repeatedly (Postgres + bucket + namespace + RBAC), with enough scale that one-off provisioning is the constraint. Don't build a platform nobody asked for.
 
-   </details>
+    </details>
 
 6. **The recipe cannot make a namespace outside the `bookstore-tenant-` prefix,
    because the Composition adds the prefix. What can still create one, and which
    control closes that gap?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   A hand-written object, or a later edit to the Composition, can. The
-   provider's ServiceAccount may create any namespace, and RBAC cannot restrict
-   `create` to a name pattern, so the prefix is only a convention in the recipe.
-   A ValidatingAdmissionPolicy that matches requests from that ServiceAccount and
-   allows only names with the prefix closes it. It belongs with policy as code,
-   in [05.07](../05-security/07-admission-control-and-policy-as-code.md).
+    A hand-written object, or a later edit to the Composition, can. The
+    provider's ServiceAccount may create any namespace, and RBAC cannot restrict
+    `create` to a name pattern, so the prefix is only a convention in the recipe.
+    A ValidatingAdmissionPolicy that matches requests from that ServiceAccount and
+    allows only names with the prefix closes it. It belongs with policy as code,
+    in [05.07](../05-security/07-admission-control-and-policy-as-code.md).
 
-   </details>
+    </details>
 
 7. **Argo CD shows the Application `Healthy` and `Synced` after a bad release
    was reverted. What does the revert change in the four numbers, and which
    number did the Degraded period feed?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The revert is a deployment of its own. It adds an entry to
-   `status.history`, so it counts in deployment frequency and in the
-   denominator of the change fail rate, and its lead time runs from the revert
-   commit to its own `deployedAt`. The bad release is the failure, so it is
-   the numerator: in the lab, 1 failed of 4 deployments is 25%, and without
-   the revert it would be 1 of 3. The Degraded period feeds failed deployment
-   recovery time, which runs from the bad release's `deployedAt` to the first
-   Healthy sample, 26 seconds in the lab. A revert that itself failed would be
-   another failed deployment.
+    The revert is a deployment of its own. It adds an entry to
+    `status.history`, so it counts in deployment frequency and in the
+    denominator of the change fail rate, and its lead time runs from the revert
+    commit to its own `deployedAt`. The bad release is the failure, so it is
+    the numerator: in the lab, 1 failed of 4 deployments is 25%, and without
+    the revert it would be 1 of 3. The Degraded period feeds failed deployment
+    recovery time, which runs from the bad release's `deployedAt` to the first
+    Healthy sample, 26 seconds in the lab. A revert that itself failed would be
+    another failed deployment.
 
-   </details>
+    </details>
 
 8. **Why can failed deployment recovery time not be read from
    `status.health.lastTransitionTime`, and what does the lab do instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The field holds only the time of the latest health change. After the
-   rollback it shows when the Application turned Healthy, and the time that
-   it turned Degraded has been overwritten. The lab samples the Application's
-   health every two seconds, writes one line for each sample, and finds the
-   sample where the health turned Degraded and the first Healthy one after
-   it. The recovery time is only as exact as the sampling interval. A real
-   platform would keep the health as a time series in its monitoring system.
+    The field holds only the time of the latest health change. After the
+    rollback it shows when the Application turned Healthy, and the time that
+    it turned Degraded has been overwritten. The lab samples the Application's
+    health every two seconds, writes one line for each sample, and finds the
+    sample where the health turned Degraded and the first Healthy one after
+    it. The recovery time is only as exact as the sampling interval. A real
+    platform would keep the health as a time series in its monitoring system.
 
-   </details>
+    </details>
 
 9. **Six of nine Deployments carry the label, and four of nine are on the
    road. A roadmap review asks for one adoption number. Which one goes to
    the review, and why?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The four of nine on the road. Six carry the label, but two of them fail
-   the contract: `reviews` in team b and `exports` in team c, in step 7p.
-   Five of nine meet the contract alone, and the road needs both checks. A
-   label count can be raised without changing anything the cluster runs, so
-   it overstates adoption. The review should get the four, with the six and
-   the five beside it so the gap is visible. The ratio is a snapshot of one
-   fixture, so it says nothing about why the gap is there.
+    The four of nine on the road. Six carry the label, but two of them fail
+    the contract: `reviews` in team b and `exports` in team c, in step 7p.
+    Five of nine meet the contract alone, and the road needs both checks. A
+    label count can be raised without changing anything the cluster runs, so
+    it overstates adoption. The review should get the four, with the six and
+    the five beside it so the gap is visible. The ratio is a snapshot of one
+    fixture, so it says nothing about why the gap is there.
 
-   </details>
+    </details>
 
 10. **What does a top-down mandate do to the adoption number, and to the
     adoption level in the CNCF maturity model?**

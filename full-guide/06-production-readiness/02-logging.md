@@ -1195,45 +1195,45 @@ Checklist:
 
 1. **`kubectl logs <pod>` works perfectly. Why does the chapter still insist
    you need a logging stack?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `kubectl logs` reads the node-local file for one container. It has no aggregation across replicas, no search beyond text, no retention beyond the node, and the logs vanish when the Pod is deleted. Step 6 is impossible with `kubectl logs` and simple with Loki.
+    `kubectl logs` reads the node-local file for one container. It has no aggregation across replicas, no search beyond text, no retention beyond the node, and the logs vanish when the Pod is deleted. Step 6 is impossible with `kubectl logs` and simple with Loki.
 
-   </details>
+    </details>
 
 2. **A junior engineer writes logs to `/var/log/myapp.log` inside the
    container "for cleaner output". What breaks, and what should they do?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The file lives in the container's writable layer. It disappears on restart, the agent never sees it, and `kubectl logs` is empty. Log JSON to stdout. The runtime captures it, and the agent reads it from there.
+    The file lives in the container's writable layer. It disappears on restart, the agent never sees it, and `kubectl logs` is empty. Log JSON to stdout. The runtime captures it, and the agent reads it from there.
 
-   </details>
+    </details>
 
 3. **You ship `customer_id` as a label on every request. Loki becomes
    unresponsive. What happened?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Storage cost follows the number of distinct label sets, or streams. One stream per customer is unbounded cardinality, the same trap as Prometheus. Put the identifier in the line and filter with `| json`. Keep labels to `namespace`, `app`, `pod`, `container`.
+    Storage cost follows the number of distinct label sets, or streams. One stream per customer is unbounded cardinality, the same trap as Prometheus. Put the identifier in the line and filter with `| json`. Keep labels to `namespace`, `app`, `pod`, `container`.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: a service logs a bearer token in an error path. Name
    the two controls that keep it out of the store, and say which one keeps it
    off the node.**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   Removing the value at the source keeps it off the node and out of the store. The agent's redaction keeps it out of the store only. The node file still holds the raw text, and anyone with `pods/log` reads it, as step 7 shows. So the source control is the one that matters, and the agent is the backstop.
+    Removing the value at the source keeps it off the node and out of the store. The agent's redaction keeps it out of the store only. The node file still holds the raw text, and anyone with `pods/log` reads it, as step 7 shows. So the source control is the one that matters, and the agent is the backstop.
 
-   </details>
+    </details>
 
 5. **A teammate asks for `pods/log` on every namespace for the whole dev
    group, "so people can debug". What does that grant, and what would you give
    instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It grants reading the raw line of every container in the cluster, including any token or password an app wrote. Grant `pods/log` in a Role per namespace, to the named ServiceAccount or a narrow group that needs it. Remove the values at the source so there is less to read.
+    It grants reading the raw line of every container in the cluster, including any token or password an app wrote. Grant `pods/log` in a Role per namespace, to the named ServiceAccount or a narrow group that needs it. Remove the values at the source so there is less to read.
 
-   </details>
+    </details>
 
 ## Further reading
 

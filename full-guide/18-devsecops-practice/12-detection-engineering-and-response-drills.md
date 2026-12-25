@@ -3179,7 +3179,7 @@ Checklist for a detection rule:
 **1. A Talon rule has no `allow_cidr` parameter. Why does its isolation do
 nothing?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 The default `allow_cidr` is `0.0.0.0/0`. That range covers every IPv4 address,
@@ -3192,7 +3192,7 @@ list, decide whether the resolver stays reachable, and test in dry run.
 
 **2. What does `Sigkill` not guarantee, and what does `Override` need?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 `Sigkill` ends the process that made the call. It does not guarantee that the
@@ -3206,7 +3206,7 @@ basis.
 
 **3. A rule fired nine times in the run and never paged. Is that right?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 It is right if the rule is at WARNING priority and the route sends WARNING to
@@ -3220,7 +3220,7 @@ page would be the real failure.
 
 **4. Why is one MTTR sample from a scripted responder not an SLO?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 One sample has no spread, so it says nothing about the typical case or the
@@ -3234,7 +3234,7 @@ The lab's record makes the same point: it is one sample.
 **5. One row of the coverage matrix reads MISSED. Does it show a rule that
 does not work?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 Not here. The MISSED row is the first version of the pool rule, kept as a
@@ -3252,7 +3252,7 @@ on.
 **6. The evidence hashes all verified, yet one file was empty in an earlier
 recording. What did the hashes prove?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 They proved that the files had not changed since capture, and nothing about
@@ -3267,7 +3267,7 @@ step. The script now checks that `debug.txt` is not empty.
 **7. Why do the Falco and Tetragon namespaces run at `privileged` while every
 other lab namespace runs at `restricted`, and what keeps that honest?**
 
-<details>
+<details markdown="1">
 <summary>Answer</summary>
 
 Both agents mount host paths, add capabilities and, for Tetragon, use the host

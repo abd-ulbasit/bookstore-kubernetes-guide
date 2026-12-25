@@ -3709,83 +3709,83 @@ Checklist:
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
 1. **A team migrating from Helm 2 to Helm 3 asks "where does Tiller run in Helm 3?" What's the one-sentence answer, and why was the change so important?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It doesn't. Helm 3 deleted Tiller. The Helm 2 model put a cluster-admin daemon (Tiller) in the cluster so the client could delegate apply rights to it; in Helm 3, `helm` is a *client only*, it talks to the API server with your own credentials, and the release is stored as an in-cluster Secret. This removed a notorious cluster-admin backdoor and made Helm RBAC-correct: you can only `helm install` what your own `kubectl` could.
+    It doesn't. Helm 3 deleted Tiller. The Helm 2 model put a cluster-admin daemon (Tiller) in the cluster so the client could delegate apply rights to it; in Helm 3, `helm` is a *client only*, it talks to the API server with your own credentials, and the release is stored as an in-cluster Secret. This removed a notorious cluster-admin backdoor and made Helm RBAC-correct: you can only `helm install` what your own `kubectl` could.
 
-   </details>
+    </details>
 
 2. **You `helm upgrade` and the rollout fails. You run `helm history bookstore` and see revision 4 is `failed`, revision 3 is `deployed`. What does `helm rollback bookstore 3` actually do at the API level?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It reads the manifest stored in the **revision 3 Secret** (`helm.sh/release.v1` in the release's namespace) and re-applies those objects to the API server, same as if you had run `kubectl apply -f <revision-3-rendered>.yaml`. A new revision (5) is created that records the rollback. The cluster state is restored by *replaying* a stored manifest; nothing magical, just a saved YAML and apply.
+    It reads the manifest stored in the **revision 3 Secret** (`helm.sh/release.v1` in the release's namespace) and re-applies those objects to the API server, same as if you had run `kubectl apply -f <revision-3-rendered>.yaml`. A new revision (5) is created that records the rollback. The cluster state is restored by *replaying* a stored manifest; nothing magical, just a saved YAML and apply.
 
-   </details>
+    </details>
 
 3. **A chart uses `{{ now }}` in a label. Argo CD reports `OutOfSync` every reconcile. Explain.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   `now` is non-deterministic: every `helm template` call produces a different label value, so Argo's "desired vs live" diff always sees a difference and tries to sync. GitOps requires **deterministic rendering**: identical inputs → identical output, every time. Drop `now`, `randAlphaNum`, `uuidv4` from templates; rely on `.Release.Revision` for things you legitimately need to vary across upgrades.
+    `now` is non-deterministic: every `helm template` call produces a different label value, so Argo's "desired vs live" diff always sees a difference and tries to sync. GitOps requires **deterministic rendering**: identical inputs → identical output, every time. Drop `now`, `randAlphaNum`, `uuidv4` from templates; rely on `.Release.Revision` for things you legitimately need to vary across upgrades.
 
-   </details>
+    </details>
 
 4. **Hands-on extension: see the release Secret. Install the Bookstore chart, then `kubectl get secret -n bookstore -l owner=helm`. Look at the type and decode one. What's in there?**
-   <details><summary>What you should see</summary>
+    <details><summary>What you should see</summary>
 
-   One Secret of type `helm.sh/release.v1` per revision (`sh.helm.release.v1.bookstore.v1`, ...). `kubectl get secret sh.helm.release.v1.bookstore.v1 -o jsonpath='{.data.release}' | base64 -d | base64 -d | gunzip` reveals the full rendered manifest + values + chart files. That single base64+gzip blob is the entirety of Helm's "state": no Tiller, no server-side controller, just one bookkeeping Secret per revision.
+    One Secret of type `helm.sh/release.v1` per revision (`sh.helm.release.v1.bookstore.v1`, ...). `kubectl get secret sh.helm.release.v1.bookstore.v1 -o jsonpath='{.data.release}' | base64 -d | base64 -d | gunzip` reveals the full rendered manifest + values + chart files. That single base64+gzip blob is the entirety of Helm's "state": no Tiller, no server-side controller, just one bookkeeping Secret per revision.
 
-   </details>
+    </details>
 
 5. **A reviewer says "this chart should be Kustomize instead: too many `{{ if }}` blocks." When is that the right call, and when isn't it?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   When the deltas across environments are small and concrete (a replica count, an image tag, a host name) and the chart's templating is mostly "render the same YAML conditionally", Kustomize's patch-the-base model is cleaner, more transparent, and GitOps-native. When the chart is **distributed** (consumed by other teams or sold/published), templating with a documented `values.schema.json` is the more discoverable interface. Many real systems use **both**: a Helm chart for the app, Kustomize post-render for the environment patch. See [ch.02](02-packaging-kustomize.md)'s Helm vs Kustomize closer.
+    When the deltas across environments are small and concrete (a replica count, an image tag, a host name) and the chart's templating is mostly "render the same YAML conditionally", Kustomize's patch-the-base model is cleaner, more transparent, and GitOps-native. When the chart is **distributed** (consumed by other teams or sold/published), templating with a documented `values.schema.json` is the more discoverable interface. Many real systems use **both**: a Helm chart for the app, Kustomize post-render for the environment patch. See [ch.02](02-packaging-kustomize.md)'s Helm vs Kustomize closer.
 
-   </details>
+    </details>
 
 6. **A teammate adds `--set securityProfiles.goService.container.allowPrivilegeEscalation=true` to get a sidecar past a startup error. What happens, and what should they do instead?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   The render stops before anything is applied: the schema says `value must be false` at that path. The schema covers every `securityProfiles` entry and refuses any field it does not list, so `privileged`, `capabilities.add`, a Pod Security level other than `restricted` and `networkPolicy.enabled=false` are refused too. Values outside those fields, such as the Kyverno action, are not pinned, so a values file can still change them. The right fix is in the workload's image or its command, or a reviewed change to the schema that every profile would also have to satisfy. A flag on the install command is not that review.
+    The render stops before anything is applied: the schema says `value must be false` at that path. The schema covers every `securityProfiles` entry and refuses any field it does not list, so `privileged`, `capabilities.add`, a Pod Security level other than `restricted` and `networkPolicy.enabled=false` are refused too. Values outside those fields, such as the Kyverno action, are not pinned, so a values file can still change them. The right fix is in the workload's image or its command, or a reviewed change to the schema that every profile would also have to satisfy. A flag on the install command is not that review.
 
-   </details>
+    </details>
 
 7. **Prod enables KEDA, and the render fails with "keda.enabled=true needs keda.connectionSecretName". A teammate proposes a default of `amqp://<USER>:<PASSWORD>@...` so the render passes. Why is the failure the better behaviour, and what do you do?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-A default is a credential the chart ships to every environment that forgets to
-override it, and a Secret the chart renders puts the value in Git, in the
-render and in the release record, where anyone who can read Secrets in the
-namespace can read it. A failed render stops that at review time. Create the
-Secret out of band (External Secrets Operator, Sealed Secrets, Vault, or
-`kubectl create secret` for a lab), with the AMQP URL under the key `host`,
-and name it in `keda.connectionSecretName`. The chart then only references it.
+    A default is a credential the chart ships to every environment that forgets to
+    override it, and a Secret the chart renders puts the value in Git, in the
+    render and in the release record, where anyone who can read Secrets in the
+    namespace can read it. A failed render stops that at review time. Create the
+    Secret out of band (External Secrets Operator, Sealed Secrets, Vault, or
+    `kubectl create secret` for a lab), with the AMQP URL under the key `host`,
+    and name it in `keda.connectionSecretName`. The chart then only references it.
 
-   </details>
+    </details>
 
 8. **`cosign verify` finds no signature on a chart your team wants. Is it
    unsigned?**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   Not yet known. cosign checks only the cosign route. Check the provenance
-   route with `helm pull --verify`, as Argo CD's chart shows in 1c. Only when
-   both routes come back empty, as Grafana's did, is the chart unsigned. Then
-   the digest pin and the render review are the checks you have.
+    Not yet known. cosign checks only the cosign route. Check the provenance
+    route with `helm pull --verify`, as Argo CD's chart shows in 1c. Only when
+    both routes come back empty, as Grafana's did, is the chart unsigned. Then
+    the digest pin and the render review are the checks you have.
 
-   </details>
+    </details>
 
 9. **`helm pull --verify` passes for a chart. Name two things it does not
    tell you.**
-   <details><summary>Show answer</summary>
+    <details><summary>Show answer</summary>
 
-   It does not tell you that the images the chart names are the publisher's.
-   Each image has its own signature, which 1c checks with cosign. It also does
-   not tell you that the templates are safe. Reading the render (1d) and
-   scanning it (1e) are the checks for that. A pass also rests on the key. A
-   fingerprint printed in a second place guards against a swapped key file,
-   but both places belong to the publisher.
+    It does not tell you that the images the chart names are the publisher's.
+    Each image has its own signature, which 1c checks with cosign. It also does
+    not tell you that the templates are safe. Reading the render (1d) and
+    scanning it (1e) are the checks for that. A pass also rests on the key. A
+    fingerprint printed in a second place guards against a swapped key file,
+    but both places belong to the publisher.
 
-   </details>
+    </details>
 
 10. **Someone with push rights overwrites the tag in your mirror. Which of
     your three references still gives the reviewed chart: the tag, the
