@@ -20,6 +20,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ServiceAccount and more: the chapter now says to treat it as cluster-admin.
 
 ### Added
+- A weekly job asks the registries whether every digest written as a full
+  image reference still answers. Pins split across chart values, `--set` flags
+  or a `digest:` field are not asked.
 - Appendix E has a fourth path, for Go services, controllers and an LLM
   platform: 21 chapters, about 35 hours.
 - 05.07 "Removing an engine" shows the commands that remove Kyverno, in the
@@ -28,6 +31,14 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   step 32 needs.
 
 ### Changed
+- Self-tests: the answers are in fold-outs under their questions. In 24
+  chapters they were visible under the question or listed further down, 05.10
+  had none, and in 05.02 and 08.02 one answer each showed below an empty
+  fold-out. A site test checks this.
+- The site serves Roboto and Roboto Mono itself instead of loading them from
+  Google Fonts. A reader who blocks Google Fonts now gets the same type, and
+  long diagram labels stay inside their cards. Every page of the guide (not
+  `404.html`) preloads the two Latin files that it always shows.
 - Most chapters have a switch under the title, "Full | Essentials". Full is
   the default and shows what the chapter showed before. Essentials closes the
   sections that a first reading can skip (their titles open them) and shows
@@ -57,6 +68,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The lab was recorded again and the chapter's figures follow.
 
 ### Fixed
+- The Debezium Connect image in the 13.05 and 13.06 lab is named by tag,
+  because quay.io lets the older digests of that rebuilt tag expire; the run
+  prints the digest it pulled. 13.05 and 13.06 were recorded again.
+- The block in 05.07 that removes Kyverno was run as printed (step 17i).
+- `labs/05-07.sh` can be started by the `lab-on-runner` workflow.
 - 07.03's pre-commit step removed `/tmp/bookstore` before it wrote there. It
   now works in a folder that it makes itself.
 - 02.08 showed self-test question 3 as two items, because a line began with
