@@ -6,7 +6,7 @@
 There are three different ways to navigate the guide and this appendix exposes
 all three:
 
-1. **By concept**: Section 2 is a single Mermaid concept map of "X builds on Y"
+1. **By concept**: Section 2 is a set of small concept maps of "Y builds on X"
    relationships across the guide. If you've learned **X**, the arrows tell you
    what **Y** (and **Z**, and **W**) the rest of the guide says you can attack
    next.
@@ -30,8 +30,8 @@ A few practical notes before the rest of the appendix:
   index has a single HTML comment in its header block of the form
   `<!-- tags: tag1, tag2, tag3 -->`. The tag list in Section 3 is generated
   *from* those comments: adding a new tag to a chapter is the entire workflow.
-- **The concept map is curated, not generated.** Section 2's diagram is hand-
-  drawn. It shows the load-bearing edges only, not every possible
+- **The concept maps are curated, not generated.** Section 2's diagrams are
+  written by hand. They show the load-bearing edges only, not every possible
   cross-reference. The goal is "what to learn next", not "every
   link that exists." A complete machine-readable cross-reference would be the
   full text of the guide.
@@ -57,33 +57,113 @@ custom route.
 
 ## Section 2: The big-picture concept map
 
-The diagram below shows the major architectural relationships in the guide.
-Each node is a *concept* (not a chapter) and each edge means "X builds on Y" or
-"Y is the next stop after X". Nodes are clustered by Part to make it easier to
-trace which part of the guide owns each step.
+The maps below show the major architectural relationships in the guide. The
+first shows how the Parts build on each other. Each of the others shows the
+concepts of one Part, or of a few Parts that belong together.
 
-The map is deliberately incomplete: only the load-bearing edges are drawn.
+In all of them an arrow goes from X to Y and means that Y builds on X: if you
+do not know X, the chapter that introduces Y will be hard. In the maps of
+concepts, a box with a dashed outline belongs to another Part, which it names.
+Only its arrows into that map are drawn there.
+
+The maps are deliberately incomplete: only the load-bearing edges are drawn.
 For example, almost everything in Parts 10-15 implicitly depends on Pods and
 Services from Parts 01-02, but only the *new* concepts that a later part
-introduces get their own edges. The rule is "if you don't know **X**, the
-chapter introducing **Y** will be hard," and the arrow points from X to Y.
+introduces get their own edges. Parts 16 to 19 are not on the maps.
 
-The Part 00 node marked 00.08 is
+### How the Parts build on each other
+
+A box is a Part. An arrow means that concepts of the later Part build on
+concepts of the earlier one. Where a longer chain of arrows already joins two
+Parts, no direct arrow is drawn here. The maps below have every arrow.
+
+```mermaid
+flowchart TB
+    p00["Foundations<br/>Part 00"]
+    p01["Core workloads<br/>Part 01"]
+    p02["Networking<br/>Part 02"]
+    p03["Config and storage<br/>Part 03"]
+    p04["Scheduling<br/>Part 04"]
+    p05["Security<br/>Part 05"]
+    p06["Production readiness<br/>Part 06"]
+    p07["Delivery<br/>Part 07"]
+    p08["Day-2 operations<br/>Part 08"]
+    p09["Bookstore v1<br/>Part 09"]
+    p10["Cloud Kubernetes<br/>Part 10"]
+    p11["Advanced patterns<br/>Part 11"]
+    p12["ML on Kubernetes<br/>Part 12"]
+    p13["Bookstore platform v2<br/>Part 13"]
+    p14["EKS A to Z<br/>Part 14"]
+    p15["Day-to-day operations<br/>Part 15"]
+    p20["Services behind the platform<br/>Part 20"]
+    p00 --> p01
+    p01 --> p02
+    p01 --> p03
+    p01 --> p04
+    p01 --> p06
+    p02 --> p09
+    p03 --> p05
+    p04 --> p12
+    p05 --> p07
+    p05 --> p08
+    p06 --> p08
+    p06 --> p09
+    p07 --> p09
+    p08 --> p11
+    p09 --> p10
+    p09 --> p12
+    p10 --> p11
+    p11 --> p13
+    p12 --> p13
+    p13 --> p14
+    p13 --> p20
+    p14 --> p15
+    %% icon: p00 none
+    %% icon: p01 none
+    %% icon: p02 none
+    %% icon: p03 none
+    %% icon: p04 none
+    %% icon: p05 none
+    %% icon: p06 none
+    %% icon: p07 none
+    %% icon: p08 none
+    %% icon: p09 none
+    %% icon: p10 none
+    %% icon: p11 none
+    %% icon: p12 none
+    %% icon: p13 none
+    %% icon: p14 none
+    %% icon: p15 none
+    %% icon: p20 none
+```
+
+### Foundations (Part 00)
+
+The Part 00 box marked 00.08 is
 [Security foundations](../00-foundations/08-security-foundations.md).
 
 ```mermaid
-graph LR
-    %% Part 00 — foundations
-    subgraph p00["Part 00 - Foundations"]
+flowchart LR
+    subgraph p00["Part 00: Foundations"]
         containers["Containers / OCI images"]
         api["Declarative API model"]
         controlplane["Control plane / etcd"]
-        nodeplane["Node plane / kubelet / containerd"]
-        threat["Threat model / trust boundaries (00.08)"]
+        nodeplane["Node plane<br/>kubelet / containerd"]
+        threat["Threat model / trust boundaries<br/>(00.08)"]
     end
+    controlplane --> api
+```
 
-    %% Part 01 — workloads
-    subgraph p01["Part 01 - Core workloads"]
+Its concepts lead on in the maps of [Part 01](#core-workloads-part-01) · [Part 05](#security-part-05) · [Part 11](#advanced-patterns-part-11).
+
+### Core workloads (Part 01)
+
+```mermaid
+flowchart LR
+    containers["Containers<br/>Part 00"]
+    api["Declarative API<br/>Part 00"]
+    nodeplane["Node plane<br/>Part 00"]
+    subgraph p01["Part 01: Core workloads"]
         pod["Pods"]
         probes["Probes + lifecycle"]
         qos["Requests/limits + QoS"]
@@ -93,34 +173,93 @@ graph LR
         jobs["Jobs / CronJobs"]
         rollout["Rolling / blue-green / canary"]
     end
+    containers --> pod
+    api --> pod
+    nodeplane --> pod
+    pod --> probes
+    probes --> qos
+    qos --> rs
+    rs --> rollout
+    pod --> sts
+    pod --> ds
+    pod --> jobs
+    classDef from stroke-dasharray: 5 4
+    class containers,api,nodeplane from
+```
 
-    %% Part 02 — networking
-    subgraph p02["Part 02 - Networking"]
+Its concepts lead on in the maps of [Part 02](#networking-part-02) · [Parts 03 and 04](#config-storage-and-scheduling-parts-03-and-04) · [Part 05](#security-part-05) ·
+[Part 06](#production-readiness-part-06) · [Part 07](#delivery-part-07) · [Part 09](#the-first-bookstore-part-09) · [Part 12](#machine-learning-part-12) · [Part 20](#services-behind-the-platform-part-20).
+
+### Networking (Part 02)
+
+```mermaid
+flowchart LR
+    rs["Deployments<br/>Part 01"]
+    subgraph p02["Part 02: Networking"]
         svc["Services"]
         dns["DNS / service discovery"]
         ing["Ingress"]
         gw["Gateway API"]
         netpol["NetworkPolicies"]
     end
+    rs --> svc
+    svc --> dns
+    svc --> ing
+    ing --> gw
+    svc --> netpol
+    classDef from stroke-dasharray: 5 4
+    class rs from
+```
 
-    %% Part 03 — config + storage
-    subgraph p03["Part 03 - Config + storage"]
+Its concepts lead on in the maps of [Part 09](#the-first-bookstore-part-09) · [Part 13](#bookstore-platform-v2-part-13) · [Part 20](#services-behind-the-platform-part-20).
+
+### Config, storage and scheduling (Parts 03 and 04)
+
+```mermaid
+flowchart LR
+    pod["Pods<br/>Part 01"]
+    sts["StatefulSets<br/>Part 01"]
+    ds["DaemonSets<br/>Part 01"]
+    subgraph p03["Part 03: Config and storage"]
         cm["ConfigMaps"]
         sec["Secrets"]
         vol["Volumes"]
         pvc["PV / PVC / StorageClass"]
         statefuldata["Stateful data + operators"]
     end
-
-    %% Part 04 — scheduling
-    subgraph p04["Part 04 - Scheduling"]
+    subgraph p04["Part 04: Scheduling"]
         sched["Scheduler basics"]
         affinity["Affinity / taints / topology"]
         prio["Priority + preemption"]
     end
+    pod --> cm
+    cm --> sec
+    pod --> vol
+    vol --> pvc
+    pvc --> statefuldata
+    sts --> statefuldata
+    pod --> sched
+    sched --> affinity
+    sched --> prio
+    ds --> affinity
+    classDef from stroke-dasharray: 5 4
+    class pod,sts,ds from
+```
 
-    %% Part 05 — security
-    subgraph p05["Part 05 - Security"]
+Its concepts lead on in the maps of [Part 05](#security-part-05) · [Part 08](#day-2-operations-part-08) · [Part 09](#the-first-bookstore-part-09) · [Part 11](#advanced-patterns-part-11)
+· [Part 12](#machine-learning-part-12) · [Part 13](#bookstore-platform-v2-part-13).
+
+### Security (Part 05)
+
+```mermaid
+flowchart TB
+    api["Declarative API<br/>Part 00"]
+    controlplane["Control plane<br/>Part 00"]
+    nodeplane["Node plane<br/>Part 00"]
+    threat["Threat model<br/>Part 00"]
+    pod["Pods<br/>Part 01"]
+    sec["Secrets<br/>Part 03"]
+    subgraph p05["Part 05: Security"]
         attacker["Attacker view and goals (05.00)"]
         rbac["Authn, authz and RBAC (05.01)"]
         psa["Pod Security Admission, escape, user namespaces (05.02)"]
@@ -133,50 +272,169 @@ graph LR
         vuln["Running security on a platform team (05.09)"]
         capstone["Capstone: attack and harden the bookstore (05.10)"]
     end
+    threat --> attacker
+    api --> rbac
+    attacker --> rbac
+    attacker --> psa
+    pod --> psa
+    psa --> sandbox
+    nodeplane --> sandbox
+    psa --> admit
+    supply --> vuln
+    sec --> secrets
+    controlplane --> hard
+    hard --> detect
+    detect --> capstone
+    vuln --> capstone
+    classDef from stroke-dasharray: 5 4
+    class api,controlplane,nodeplane,threat,pod,sec from
+    %% icon: hard control-plane
+```
 
-    %% Part 06 — production readiness
-    subgraph p06["Part 06 - Production readiness"]
+Its concepts lead on in the maps of [Part 07](#delivery-part-07) · [Part 08](#day-2-operations-part-08) · [Part 11](#advanced-patterns-part-11) · [Part 15](#day-to-day-operations-part-15)
+· [Part 20](#services-behind-the-platform-part-20).
+
+### Production readiness (Part 06)
+
+```mermaid
+flowchart LR
+    pod["Pods<br/>Part 01"]
+    rs["Deployments<br/>Part 01"]
+    subgraph p06["Part 06: Production readiness"]
         metrics["Metrics + Prometheus"]
         logs["Logs"]
         traces["Tracing / OTel"]
         autoscale["HPA / VPA / cluster-autoscaler"]
         pdb["PDB / disruption budgets"]
     end
+    pod --> metrics
+    pod --> logs
+    pod --> traces
+    rs --> autoscale
+    rs --> pdb
+    classDef from stroke-dasharray: 5 4
+    class pod,rs from
+```
 
-    %% Part 07 — delivery
-    subgraph p07["Part 07 - Delivery"]
+Its concepts lead on in the maps of [Part 08](#day-2-operations-part-08) · [Part 09](#the-first-bookstore-part-09) · [Part 10](#cloud-kubernetes-part-10) · [Part 11](#advanced-patterns-part-11)
+· [Part 12](#machine-learning-part-12) · [Part 13](#bookstore-platform-v2-part-13) · [Part 20](#services-behind-the-platform-part-20).
+
+### Delivery (Part 07)
+
+```mermaid
+flowchart TB
+    rs["Deployments<br/>Part 01"]
+    rollout["Rollout strategies<br/>Part 01"]
+    supply["Supply chain<br/>Part 05"]
+    subgraph p07["Part 07: Delivery"]
         helm["Helm"]
         kust["Kustomize"]
         cicd["CI/CD pipeline"]
         argocd["Argo CD / GitOps"]
         progdel["Argo Rollouts / progressive delivery"]
     end
+    supply --> cicd
+    rs --> helm
+    rs --> kust
+    helm --> cicd
+    kust --> cicd
+    cicd --> argocd
+    argocd --> progdel
+    rollout --> progdel
+    classDef from stroke-dasharray: 5 4
+    class rs,rollout,supply from
+```
 
-    %% Part 08 — day-2
-    subgraph p08["Part 08 - Day-2 ops"]
+Its concepts lead on in the maps of [Part 09](#the-first-bookstore-part-09) · [Part 11](#advanced-patterns-part-11) · [Part 12](#machine-learning-part-12) · [Part 15](#day-to-day-operations-part-15).
+
+### Day-2 operations (Part 08)
+
+```mermaid
+flowchart LR
+    statefuldata["Stateful data<br/>Part 03"]
+    rbac["RBAC<br/>Part 05"]
+    metrics["Metrics<br/>Part 06"]
+    logs["Logs<br/>Part 06"]
+    subgraph p08["Part 08: Day-2 operations"]
         lifecycle["Cluster lifecycle"]
         backup["Backup / Velero"]
         tshoot["Troubleshooting playbook"]
         tenancy["Multi-tenancy / namespaces"]
         operators["Operators / CRDs"]
     end
+    statefuldata --> backup
+    metrics --> tshoot
+    logs --> tshoot
+    rbac --> tenancy
+    tenancy --> operators
+    classDef from stroke-dasharray: 5 4
+    class statefuldata,rbac,metrics,logs from
+```
 
-    %% Part 09 — bookstore v1
-    subgraph p09["Part 09 - Bookstore v1"]
+Its concepts lead on in the maps of [Part 11](#advanced-patterns-part-11) · [Part 14](#eks-in-production-part-14) · [Part 15](#day-to-day-operations-part-15).
+
+### The first Bookstore (Part 09)
+
+```mermaid
+flowchart LR
+    rs["Deployments<br/>Part 01"]
+    svc["Services<br/>Part 02"]
+    ing["Ingress<br/>Part 02"]
+    cm["ConfigMaps<br/>Part 03"]
+    metrics["Metrics<br/>Part 06"]
+    argocd["Argo CD<br/>Part 07"]
+    subgraph p09["Part 09: Bookstore v1"]
         bookv1["End-to-end bookstore (v1)"]
     end
+    rs --> bookv1
+    svc --> bookv1
+    ing --> bookv1
+    cm --> bookv1
+    metrics --> bookv1
+    argocd --> bookv1
+    classDef from stroke-dasharray: 5 4
+    class rs,svc,ing,cm,metrics,argocd from
+```
 
-    %% Part 10 — cloud K8s
-    subgraph p10["Part 10 - Cloud K8s"]
-        managed["Managed K8s (EKS / GKE / AKS)"]
+Its concepts lead on in the maps of [Part 10](#cloud-kubernetes-part-10) · [Part 12](#machine-learning-part-12).
+
+### Cloud Kubernetes (Part 10)
+
+```mermaid
+flowchart LR
+    autoscale["Autoscaling<br/>Part 06"]
+    bookv1["Bookstore v1<br/>Part 09"]
+    subgraph p10["Part 10: Cloud Kubernetes"]
+        managed["Managed K8s<br/>EKS / GKE / AKS"]
         iac["Terraform / IaC"]
-        wkid["Workload identity / IRSA"]
+        wkid["Workload identity<br/>IRSA"]
         cloudnet["Cloud LB / CNI"]
-        karp["Karpenter / cluster-autoscaler"]
+        karp["Karpenter<br/>cluster-autoscaler"]
     end
+    bookv1 --> managed
+    managed --> iac
+    managed --> wkid
+    managed --> cloudnet
+    autoscale --> karp
+    classDef from stroke-dasharray: 5 4
+    class autoscale,bookv1 from
+```
 
-    %% Part 11 — advanced patterns
-    subgraph p11["Part 11 - Advanced patterns"]
+Its concepts lead on in the maps of [Part 11](#advanced-patterns-part-11) · [Part 13](#bookstore-platform-v2-part-13) · [Part 14](#eks-in-production-part-14).
+
+### Advanced patterns (Part 11)
+
+```mermaid
+flowchart LR
+    controlplane["Control plane<br/>Part 00"]
+    sec["Secrets<br/>Part 03"]
+    rbac["RBAC<br/>Part 05"]
+    admit["Admission policy<br/>Part 05"]
+    metrics["Metrics<br/>Part 06"]
+    argocd["Argo CD<br/>Part 07"]
+    operators["Operators<br/>Part 08"]
+    managed["Managed Kubernetes<br/>Part 10"]
+    subgraph p11["Part 11: Advanced patterns"]
         admission["Admission webhooks"]
         opdev["Operator development"]
         apf["API Priority and Fairness"]
@@ -187,18 +445,64 @@ graph LR
         hacp["HA control plane / etcd"]
         platfeng["Platform engineering"]
     end
+    operators --> opdev
+    rbac --> admission
+    admit --> admission
+    sec --> secretscale
+    managed --> fleet
+    argocd --> fleet
+    metrics --> chaos
+    controlplane --> hacp
+    classDef from stroke-dasharray: 5 4
+    class controlplane,sec,rbac,admit,metrics,argocd,operators,managed from
+```
 
-    %% Part 12 — ML
-    subgraph p12["Part 12 - ML on K8s"]
+Its concepts lead on in the maps of [Part 13](#bookstore-platform-v2-part-13) · [Part 15](#day-to-day-operations-part-15) · [Part 20](#services-behind-the-platform-part-20).
+
+### Machine learning (Part 12)
+
+```mermaid
+flowchart LR
+    rs["Deployments<br/>Part 01"]
+    statefuldata["Stateful data<br/>Part 03"]
+    sched["Scheduler<br/>Part 04"]
+    autoscale["Autoscaling<br/>Part 06"]
+    argocd["Argo CD<br/>Part 07"]
+    bookv1["Bookstore v1<br/>Part 09"]
+    subgraph p12["Part 12: ML on Kubernetes"]
         gpus["GPUs / MIG / accelerators"]
         kueue["Kueue / gang scheduling"]
         dist["Distributed training"]
         kserve["KServe / model serving"]
         mlpipe["ML pipelines / Argo Workflows"]
     end
+    bookv1 --> gpus
+    sched --> kueue
+    gpus --> dist
+    statefuldata --> dist
+    rs --> kserve
+    autoscale --> kserve
+    argocd --> mlpipe
+    classDef from stroke-dasharray: 5 4
+    class rs,statefuldata,sched,autoscale,argocd,bookv1 from
+```
 
-    %% Part 13 — bookstore v2
-    subgraph p13["Part 13 - Bookstore platform v2"]
+Its concepts lead on in the maps of [Part 13](#bookstore-platform-v2-part-13).
+
+### Bookstore platform v2 (Part 13)
+
+```mermaid
+flowchart LR
+    ing["Ingress<br/>Part 02"]
+    statefuldata["Stateful data<br/>Part 03"]
+    metrics["Metrics<br/>Part 06"]
+    wkid["Workload identity<br/>Part 10"]
+    mesh["Service mesh<br/>Part 11"]
+    fleet["Fleet<br/>Part 11"]
+    chaos["Chaos engineering<br/>Part 11"]
+    platfeng["Platform engineering<br/>Part 11"]
+    kserve["Model serving<br/>Part 12"]
+    subgraph p13["Part 13: Bookstore platform v2"]
         cross["Crossplane tenancy"]
         cnpg["CNPG multi-region"]
         keycloak["Keycloak / Istio JWT"]
@@ -208,9 +512,35 @@ graph LR
         backstage["Backstage IDP"]
         runbook["Day-2 runbook + DR drill"]
     end
+    platfeng --> backstage
+    platfeng --> cross
+    fleet --> cnpg
+    statefuldata --> cnpg
+    wkid --> keycloak
+    mesh --> keycloak
+    kserve --> kafka
+    statefuldata --> kafka
+    ing --> coraza
+    mesh --> coraza
+    metrics --> opencost
+    chaos --> runbook
+    classDef from stroke-dasharray: 5 4
+    class ing,statefuldata,metrics,wkid,mesh,fleet,chaos,platfeng,kserve from
+```
 
-    %% Part 14 — EKS production
-    subgraph p14["Part 14 - EKS A-to-Z"]
+Its concepts lead on in the maps of [Part 14](#eks-in-production-part-14) · [Part 15](#day-to-day-operations-part-15) · [Part 20](#services-behind-the-platform-part-20).
+
+### EKS in production (Part 14)
+
+```mermaid
+flowchart LR
+    backup["Backup<br/>Part 08"]
+    managed["Managed Kubernetes<br/>Part 10"]
+    iac["Terraform<br/>Part 10"]
+    cloudnet["Cloud network<br/>Part 10"]
+    karp["Karpenter<br/>Part 10"]
+    cnpg["CNPG multi-region<br/>Part 13"]
+    subgraph p14["Part 14: EKS A to Z"]
         tfstate["Terraform state in prod"]
         ekslife["EKS cluster lifecycle"]
         addons["EKS addon management"]
@@ -219,9 +549,34 @@ graph LR
         velero["Velero on EKS"]
         crossdr["Cross-region DR"]
     end
+    iac --> tfstate
+    managed --> ekslife
+    ekslife --> addons
+    karp --> graviton
+    cloudnet --> cilium
+    backup --> velero
+    cnpg --> crossdr
+    classDef from stroke-dasharray: 5 4
+    class backup,managed,iac,cloudnet,karp,cnpg from
+```
 
-    %% Part 15 — daily ops
-    subgraph p15["Part 15 - Day-to-day ops"]
+Its concepts lead on in the maps of [Part 15](#day-to-day-operations-part-15).
+
+### Day-to-day operations (Part 15)
+
+```mermaid
+flowchart LR
+    supply["Supply chain<br/>Part 05"]
+    detect["Runtime detection<br/>Part 05"]
+    kust["Kustomize<br/>Part 07"]
+    cicd["CI/CD<br/>Part 07"]
+    argocd["Argo CD<br/>Part 07"]
+    progdel["Progressive delivery<br/>Part 07"]
+    tshoot["Troubleshooting<br/>Part 08"]
+    secretscale["Vault and ESO<br/>Part 11"]
+    runbook["Day-2 runbook<br/>Part 13"]
+    crossdr["Cross-region DR<br/>Part 14"]
+    subgraph p15["Part 15: Day-to-day operations"]
         prtoprod["PR-to-prod lifecycle"]
         appcicd["App CI/CD"]
         cosign["Cosign / provenance"]
@@ -234,154 +589,7 @@ graph LR
         d2d["Day-to-day ops"]
         d90["First 90 days"]
     end
-
-    %% Part 20: services behind the platform
-    subgraph p20["Part 20 - Services behind the platform"]
-        gosvc["Go service limits and shutdown (20.01)"]
-        writes["Idempotency and isolation (20.02)"]
-        queries["Query plans and vacuum (20.03)"]
-        streams["gRPC streams and client certificates (20.04)"]
-        perf["Measured performance work (20.05)"]
-        review["Changing and reviewing code (20.06)"]
-        consume["Consumer-side pipeline operations (20.07)"]
-    end
-
-    %% Foundations -> core
-    containers --> pod
-    api --> pod
-    controlplane --> api
-    nodeplane --> pod
-
-    %% Core workloads chain
-    pod --> probes
-    probes --> qos
-    qos --> rs
-    rs --> rollout
-    pod --> sts
-    pod --> ds
-    pod --> jobs
-
-    %% Workloads -> networking
-    rs --> svc
-    svc --> dns
-    svc --> ing
-    ing --> gw
-    svc --> netpol
-
-    %% Config + storage
-    pod --> cm
-    cm --> sec
-    pod --> vol
-    vol --> pvc
-    pvc --> statefuldata
-    sts --> statefuldata
-
-    %% Scheduling
-    pod --> sched
-    sched --> affinity
-    sched --> prio
-    ds --> affinity
-
-    %% Security
-    threat --> attacker
-    api --> rbac
-    attacker --> rbac
-    attacker --> psa
-    pod --> psa
-    psa --> sandbox
-    nodeplane --> sandbox
-    psa --> admit
-    cicd --> supply
-    supply --> vuln
-    sec --> secrets
-    controlplane --> hard
-    hard --> detect
-    detect --> capstone
-    vuln --> capstone
-
-    %% Production readiness
-    pod --> metrics
-    pod --> logs
-    pod --> traces
-    rs --> autoscale
-    rs --> pdb
-
-    %% Delivery chain
-    rs --> helm
-    rs --> kust
-    helm --> cicd
-    kust --> cicd
-    cicd --> argocd
-    argocd --> progdel
-    rollout --> progdel
-
-    %% Day-2 ops
-    statefuldata --> backup
-    metrics --> tshoot
-    logs --> tshoot
-    rbac --> tenancy
-    tenancy --> operators
-
-    %% Bookstore v1 = integration point of Parts 00-08
-    rs --> bookv1
-    svc --> bookv1
-    ing --> bookv1
-    cm --> bookv1
-    metrics --> bookv1
-    argocd --> bookv1
-
-    %% Cloud
-    bookv1 --> managed
-    managed --> iac
-    managed --> wkid
-    managed --> cloudnet
-    autoscale --> karp
-
-    %% Advanced patterns
-    operators --> opdev
-    rbac --> admission
-    admit --> admission
-    sec --> secretscale
     secretscale --> vault
-    managed --> fleet
-    fleet --> argocd
-    metrics --> chaos
-    controlplane --> hacp
-    platfeng --> backstage
-
-    %% ML
-    bookv1 --> gpus
-    sched --> kueue
-    gpus --> dist
-    statefuldata --> dist
-    rs --> kserve
-    autoscale --> kserve
-    argocd --> mlpipe
-
-    %% Bookstore v2 (platform capstone)
-    platfeng --> cross
-    fleet --> cnpg
-    statefuldata --> cnpg
-    wkid --> keycloak
-    mesh --> keycloak
-    kserve --> kafka
-    statefuldata --> kafka
-    ing --> coraza
-    mesh --> coraza
-    metrics --> opencost
-    platfeng --> backstage
-    chaos --> runbook
-
-    %% EKS A-to-Z
-    iac --> tfstate
-    managed --> ekslife
-    ekslife --> addons
-    karp --> graviton
-    cloudnet --> cilium
-    backup --> velero
-    cnpg --> crossdr
-
-    %% Day-to-day ops
     argocd --> prtoprod
     progdel --> prtoprod
     cicd --> appcicd
@@ -397,8 +605,30 @@ graph LR
     crossdr --> oncall
     oncall --> d2d
     d2d --> d90
+    classDef from stroke-dasharray: 5 4
+    class supply,detect,kust,cicd,argocd,progdel,tshoot,secretscale,runbook,crossdr from
+```
 
-    %% Services behind the platform
+### Services behind the platform (Part 20)
+
+```mermaid
+flowchart LR
+    probes["Probes<br/>Part 01"]
+    svc["Services<br/>Part 02"]
+    psa["Pod Security<br/>Part 05"]
+    traces["Tracing<br/>Part 06"]
+    autoscale["Autoscaling<br/>Part 06"]
+    opdev["Operator development<br/>Part 11"]
+    kafka["Kafka<br/>Part 13"]
+    subgraph p20["Part 20: Services behind the platform"]
+        gosvc["Go service limits and shutdown (20.01)"]
+        writes["Idempotency and isolation (20.02)"]
+        queries["Query plans and vacuum (20.03)"]
+        streams["gRPC streams and client certificates (20.04)"]
+        perf["Measured performance work (20.05)"]
+        review["Changing and reviewing code (20.06)"]
+        consume["Consumer-side pipeline operations (20.07)"]
+    end
     opdev --> gosvc
     probes --> gosvc
     traces --> gosvc
@@ -413,12 +643,13 @@ graph LR
     autoscale --> consume
     gosvc --> consume
     writes --> consume
-    %% icon: hard control-plane
+    classDef from stroke-dasharray: 5 4
+    class probes,svc,psa,traces,autoscale,opdev,kafka from
 ```
 
-How to read the map: pick a node you already know, follow the outgoing arrows.
-That's your shortlist for "what to learn next." If you want a curated *ordering*
-of those nodes, jump to Section 4.
+How to read a map: pick a concept you know and follow its arrows, then take
+the links under the map. That is your shortlist for "what to learn next." If
+you want a curated *ordering*, jump to Section 4.
 
 ---
 
@@ -1175,12 +1406,28 @@ decisions has no value over the table of contents.
 
 ### Updating the concept map
 
-The Mermaid diagram in Section 2 should be edited when:
+Section 2 has one Mermaid block for the Parts, and one for each Part or small
+group of Parts. Edit them when:
 
 - A new Part adds genuinely new concepts (not just chapter-level additions).
-- An edge becomes wrong (a chapter is rewritten and a "builds on" relationship reverses).
-- The map grows past ~50 nodes, at which point split into per-Part submaps.
+- An edge becomes wrong (a chapter is rewritten and a "builds on" relationship
+  reverses). A chapter's **Prerequisites** line is the first thing to compare
+  with.
 
-Do **not** try to make the map exhaustive. The diagram earns its place by
-being legible; cross-references that aren't load-bearing belong in chapter
-text, not in the map.
+The maps stay consistent only if you keep to these rules:
+
+- A concept has its box in one map, inside the frame of its Part.
+- An arrow is written once, in the map of the concept that it points to. When
+  it starts in another Part, that map also gets a dashed box for the start: the
+  same id, a short name, `Part NN`, and the id in the map's `class ... from`
+  line.
+- Under a map, the links name the maps that its concepts lead into.
+- The first map has one box for each Part. It leaves out an arrow when a longer
+  chain of arrows already joins the two Parts.
+- A map has to fit the text column of a laptop without sideways scroll. Look at
+  it on the built site. When it no longer fits, turn it (`LR` or `TB`) or
+  split it.
+
+Do **not** try to make the maps exhaustive. A diagram earns its place by being
+legible; cross-references that aren't load-bearing belong in chapter text, not
+in a map.

@@ -91,7 +91,8 @@ GitHub does not document it, so this is what we observed, not a known rule.
   16 seconds on an Apple M1 Pro; later runs draw only what changed.
 * **Follow-ups:** 22 drawings are wider than the text column on a laptop and
   scroll there. The concept map in appendix F is by far the widest
-  and would read better as several diagrams.
+  and would read better as several diagrams. It was split into 17 later the
+  same day.
 
 ## Alternatives considered
 
