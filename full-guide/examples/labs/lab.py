@@ -45,6 +45,8 @@ APP = "examples/bookstore/app"
 MANAGED = "app.kubernetes.io/managed-by=lab-check"
 OUTPUT_MARKER = "<!-- gate: output -->"
 VALUE = re.compile(r"\{([a-z][a-z0-9_]*)\}")  # a name from [values] in a check
+# The kind of object, not a name that holds the word, such as secret-lister.
+SECRET = re.compile(r"(?<![\w-])secrets?(?![\w-])")
 SETTLE_SECONDS = 15  # a check that does not match is repeated this long: a cluster converges
 
 
@@ -247,7 +249,7 @@ def parse(chapter_id: str, path: Path) -> Lab:
         validate(lab, check, path.name)
     for name, query in lab.values.items():
         # The one thing read from a Secret is a certificate, which is public.
-        if re.search(r"\bsecrets?\b", query) and r"{.data.tls\.crt}" not in query:
+        if SECRET.search(query) and r"{.data.tls\.crt}" not in query:
             raise Stop(f"{path.name}: the value {name} would read a Secret")
     return lab
 
@@ -261,7 +263,7 @@ def validate(lab: Lab, check: Check, where: str) -> None:
             raise Stop(f"{where}: check {check.name!r} needs `{key}`")
     if kinds != ["get"] and not check.options.get("from"):
         raise Stop(f"{where}: check {check.name!r} needs `from`, the namespace it asks from")
-    if re.search(r"\bsecrets?\b", check.options.get("get", "")):
+    if SECRET.search(check.options.get("get", "")):
         raise Stop(f"{where}: check {check.name!r} would print a Secret")
     lab.chapter.step(check.step)
 

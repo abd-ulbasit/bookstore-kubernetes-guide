@@ -354,7 +354,8 @@ are relative to it. Have a cluster from
 
 **Start here directly.** From the repository root, `make lab-start CH=01.01`
 brings a local kind cluster to step 1
-([how it works](../examples/labs/README.md)).
+([how it works](../examples/labs/README.md)). It first deletes the
+`bookstore` namespace, with everything in it, the database included.
 
 We continue the manifest from
 [Part 00 ch.06](../00-foundations/06-declarative-api-model.md)

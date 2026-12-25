@@ -151,7 +151,8 @@ so the split is observable.
 
 **Start here directly.** From the repository root, `make lab-start CH=01.08`
 brings a local kind cluster to step 1
-([how it works](../examples/labs/README.md)).
+([how it works](../examples/labs/README.md)). It first deletes the
+`bookstore` namespace, with everything in it, the database included.
 
 ### 1. Two tracks behind one Service
 

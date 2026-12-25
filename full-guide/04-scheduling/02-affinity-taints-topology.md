@@ -241,8 +241,7 @@ NodeRestriction admission plugin protects. Upstream reserves it for
 administrators, and kubelets may not set it
 ([admission controllers](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/#noderestriction)).
 Before you build the pool, ask the API server to act as the kubelet of the pool
-node. `--dry-run=server` runs admission without writing anything. Your node
-names differ from the lab's, so replace the name in each command. Keep this
+node. `--dry-run=server` runs admission without writing anything. Keep this
 order. The plugin refuses a key only when its value would change
 ([`getModifiedLabels`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/plugin/pkg/admission/noderestriction/admission.go)),
 so once the label holds `database`, writing it again is no change and is not
@@ -544,9 +543,11 @@ general worker is the only domain, the skew is always zero, and the constraint
 passes without separating anything. On a layout with one general node, a
 hostname spread is either blocked or empty.
 
-On this layout the spread has to be a preference. Patch both Deployments to
-`ScheduleAnyway`. The patch changes one field, and the rollout replaces the
-Pending Pods:
+Applying the shipped files again would put `Honor` back and schedule every
+replica. This step makes the spread a preference instead: `ScheduleAnyway`
+scores nodes and never leaves a Pod Pending, whichever nodes count as domains.
+Patch both Deployments. The patch changes one field, and the rollout replaces
+the Pending Pods:
 
 ```sh
 for d in catalog storefront; do

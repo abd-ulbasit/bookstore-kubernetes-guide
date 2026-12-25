@@ -121,7 +121,9 @@ from a one-node lab cluster with a different name. Your node names will differ.
 
 **Start here directly.** From the repository root, `make lab-start CH=01.06`
 brings a local kind cluster to step 1
-([how it works](../examples/labs/README.md)).
+([how it works](../examples/labs/README.md)). On a cluster that
+ran other labs, it also removes what they left, the Bookstore's workloads and
+database included.
 
 **No Bookstore manifest in this chapter.** The Bookstore's services are
 Deployments and a StatefulSet, not per-node agents, so a DaemonSet here would be

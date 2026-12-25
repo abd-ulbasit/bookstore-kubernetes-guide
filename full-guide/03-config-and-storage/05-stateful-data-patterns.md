@@ -912,7 +912,7 @@ alone does not reach them.
 ### 6. Clean up
 
 **Check your work.** From the repository root, `make lab-check CH=03.05` tells
-you which points of steps 1 to 5 are done and which are not yet. Run it before
+you which points of steps 1 to 4 are done and which are not yet. Run it before
 the commands below. It cannot read a password, so the rotation of step 5 is
 checked by the two logins of that step, not by `lab-check`.
 

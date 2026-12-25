@@ -161,7 +161,7 @@ if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
     exit 2
   fi
   kind export kubeconfig --name "$CLUSTER" --kubeconfig "$KUBECONFIG" || exit 2
-  if kubectl get namespace p03-06-app >/dev/null 2>&1; then
+  if kubectl get namespace p03-06-snapshot >/dev/null 2>&1; then
     echo "refusing to run: the lab has run in $CLUSTER; start again: make lab-start CH=03.06" >&2
     exit 2
   fi

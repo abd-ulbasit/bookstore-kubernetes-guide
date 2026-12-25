@@ -146,7 +146,8 @@ are relative to it. Have the cluster from
 
 **Start here directly.** From the repository root, `make lab-start CH=01.03`
 brings a local kind cluster to step 1
-([how it works](../examples/labs/README.md)).
+([how it works](../examples/labs/README.md)). It first deletes the
+`bookstore` namespace, with everything in it, the database included.
 
 The steps first add the namespace's boundary, then prove each control with a
 Pod that the control acts on. Two steps fail on purpose, and each is labelled.
@@ -651,7 +652,7 @@ Checklist:
 5. **Hands-on extension: in `bookstore`, with the quota and `LimitRange` from step 1, a Pod asks for a 1536Mi memory limit. Which control refuses it, what is the message, and does room in the quota matter?**
    <details><summary>What you should see</summary>
 
-   The `LimitRange` refuses it: `maximum memory usage per Container is 1Gi, but limit is 1536Mi`. The refusal does not depend on quota room, because the check is per container and it refuses even when the namespace has room to spare. A request of 800m CPU against 1550m already in use in a 2-core namespace is refused by the quota instead, with the message `exceeded quota`, as step 3 shows.
+   The `LimitRange` refuses it: `maximum memory usage per Container is 1Gi, but limit is 1536Mi`. The refusal does not depend on quota room, because the check is per container and it refuses even when the namespace has room to spare. A request of 800m CPU against the 1500m that `cpu-fill` holds in a 2-core namespace is refused by the quota instead, with the message `exceeded quota`, as step 3 shows.
 
    </details>
 

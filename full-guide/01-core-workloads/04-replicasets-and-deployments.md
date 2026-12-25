@@ -131,7 +131,8 @@ kind load docker-image bookstore/catalog:dev bookstore/storefront:dev \
 
 **Start here directly.** From the repository root, `make lab-start CH=01.04`
 brings a local kind cluster to step 1
-([how it works](../examples/labs/README.md)).
+([how it works](../examples/labs/README.md)). It first deletes the
+`bookstore` namespace, with everything in it, the database included.
 
 We now **graduate** catalog from a bare Pod to a self-healing Deployment,
 carrying forward the probes ([01.02](02-health-and-lifecycle.md)) and the

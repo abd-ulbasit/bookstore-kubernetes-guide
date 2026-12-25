@@ -63,6 +63,9 @@ describes the format under "Add a chapter". When you write or change a lab:
   the blocks and never repeats one.
 * **Check behaviour before existence:** a request that is answered, and one
   that is not. A hint names what to look at, not the solution.
+* **Say how to remove what the lab makes,** under `clean` and `undo`,
+  cluster-wide objects and volumes included: another lab's start runs them on
+  the same cluster.
 * **Name one thing that breaks the result,** under `[proof]`, and the check that
   must then fail.
 * **Prove it on a cluster:** `python3 .github/scripts/lab_proof.py 02.03`, or

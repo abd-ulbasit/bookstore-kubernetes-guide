@@ -222,7 +222,8 @@ prior fields preserved**:
 
 ```sh
 # Re-apply ALL six wired workloads (PriorityClass must exist first — step 1).
-# ch.02 loaded no orders image onto its cluster, so load it first.
+# ch.02 loaded no orders image onto its cluster, so build and load it first.
+docker build -t bookstore/orders:dev examples/bookstore/app/orders
 kind load docker-image bookstore/orders:dev --name bookstore
 # These are the exact six rows of the table above:
 kubectl apply -f examples/bookstore/raw-manifests/20-postgres-statefulset.yaml

@@ -71,12 +71,26 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `labs/07-08-base-bump.sh`, and `labs/07-08.sh` pins `KO_BASE` to the same
   base.
 
+### Fixed
+- Commands that could not be run as the text had them, in Parts 01, 03 and 04:
+  files that were never saved or applied (01.08, 03.04, 03.05, 04.01),
+  placeholders in place of values (03.05, 04.02), images that no step built or
+  loaded (01.04, 04.03), and reads that came before their object was ready.
+- Chapter 01.02: a Pod that is not ready stays in its EndpointSlice with
+  `ready: false`; the chapter said it was removed. Chapter 01.03: the quota
+  stops counting a Pod once it has failed.
+- Chapter 04.02: the hard spread of the shipped files schedules since they set
+  `nodeTaintsPolicy: Honor`; the step that shows it failing now removes that
+  line first. Chapter 04.03, section 2, no longer says that two Pods wait.
+- `labs/03-06.sh` takes `LAB_KEEP=1`, which leaves its result in the cluster.
+
 ### Added
 - `make lab-start CH=02.03` brings a local kind cluster to the first step of a
   chapter's lab, `make lab-check CH=02.03` checks the result point by point, and
-  `make lab-list` shows the chapters that have both: all eight of Part 02. Each
-  has one small file in `examples/labs` that names the chapter's own commands and
-  copies none. The `lab-commands` workflow proves every file on a runner: start,
+  `make lab-list` shows the chapters that have both: all of Parts 01, 02 and 03,
+  and 04.01 to 04.03. Each has one small file in `examples/labs` that names the
+  chapter's own commands and copies none. The Part 04 labs use a three-node
+  cluster, and lab-start refuses a cluster with another number of nodes. The `lab-commands` workflow proves every file on a runner: start,
   check, the chapter's commands, check, one thing broken, check, start again.
 - Chapter 12.10, step 11: a passage on the agent-sandbox API
   (kubernetes-sigs/agent-sandbox v1.0.15), what it offers in place of the
