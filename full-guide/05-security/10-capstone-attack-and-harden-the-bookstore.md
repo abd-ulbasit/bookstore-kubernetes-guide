@@ -136,6 +136,11 @@ and links to them rather than repeating them.
 
 ## Lab: attack, harden, re-attack, evidence
 
+**Start here directly.** From the repository root, `make lab-start CH=05.10`
+brings the guide's kind cluster to step 1, with the catalog image built and
+loaded ([how it works](../examples/labs/README.md)). Save the files and run
+the commands in `full-guide/`.
+
 ### Lab header
 
 - **Tier A, run on a kind cluster.** The cluster is a single node on
@@ -255,7 +260,13 @@ out` is the catalog Deployment. The last line is the namespace label check.
 The script also retries the migration Job once if it fails. The transcript
 shows no retry.
 
+The overlays run the catalog image that you build yourself, so build and load
+it first. `--name` is the name of your kind cluster.
+
 ```sh
+docker build -t bookstore/catalog:dev examples/bookstore/app/catalog
+kind load docker-image bookstore/catalog:dev --name bookstore
+overlays=examples/bookstore/security-lab
 kubectl apply -k "$overlays/vulnerable"
 kubectl -n p05-capstone rollout status sts/postgres --timeout=600s
 kubectl -n p05-capstone wait --for=condition=complete job/db-migrate --timeout=900s
@@ -319,6 +330,13 @@ spec:
         limits:
           memory: 64Mi
   restartPolicy: Never
+```
+
+Save it as `foothold-vulnerable.yaml`, apply it and wait for it:
+
+```sh
+kubectl apply -f foothold-vulnerable.yaml
+kubectl -n p05-capstone wait --for=condition=Ready pod/p05-capstone-foothold --timeout=180s
 ```
 
 <!-- gate: output -->
@@ -501,7 +519,7 @@ A connect time above zero is what shows the connection was made.
 
 ```sh
 kubectl -n p05-capstone get networkpolicy
-kubectl -n p05-capstone exec p05-capstone-foothold -- sh -c 'curl ... telnet://postgres.p05-capstone.svc.cluster.local:5432'
+kubectl -n p05-capstone exec p05-capstone-foothold -- sh -c 'curl -sS --connect-timeout 5 --max-time 8 -o /dev/null -w "postgres:5432 TCP connect time: %{time_connect}\n" telnet://postgres.p05-capstone.svc.cluster.local:5432 </dev/null; true'
 ```
 
 <!-- gate: output -->
@@ -881,6 +899,10 @@ The same insecure foothold is applied again. The namespace is now
 `enforce=restricted`, and Pod Security admission refuses the Pod with each
 violation listed.
 
+```sh
+kubectl apply -f foothold-vulnerable.yaml
+```
+
 <!-- gate: output -->
 
 ```
@@ -937,6 +959,13 @@ spec:
   restartPolicy: Never
 ```
 
+Save it as `foothold-hardened.yaml`, apply it and wait for it:
+
+```sh
+kubectl apply -f foothold-hardened.yaml
+kubectl -n p05-capstone wait --for=condition=Ready pod/p05-capstone-foothold --timeout=180s
+```
+
 The lab then asks the question several ways. From inside the foothold, its own
 API call times out. The base's default-deny policy denies the Pod's egress,
 and nothing allows it to reach the API server, so the request never arrives.
@@ -977,7 +1006,11 @@ the `pods/ephemeralcontainers` subresource, and the debug container uses
 `--profile=restricted`, so Pod Security passes it too. The policy's second
 rule is what refuses it.
 
+`foothold-tag.yaml` is the hardened foothold with the tag in place of the
+digest, and a name of its own:
+
 ```sh
+sed -e 's|image: curlimages/curl@sha256:[0-9a-f]*  # curlimages/curl:8.22.0|image: curlimages/curl:8.22.0|' -e 's/p05-capstone-foothold/p05-capstone-foothold-tag/' foothold-hardened.yaml > foothold-tag.yaml
 kubectl apply -f foothold-tag.yaml
 kubectl -n p05-capstone debug p05-capstone-foothold --image=curlimages/curl:8.22.0 --profile=restricted --container=debugger -- sleep 60
 ```
@@ -1000,7 +1033,11 @@ there, because hardening did not change the cluster's encryption. The last two
 lines show the node's CNI configuration and a running kindnet container.
 
 ```sh
-kubectl -n p05-capstone get netpol default-deny-all -o jsonpath='{.spec.podSelector} {.spec.policyTypes}'
+NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+kubectl -n p05-capstone get netpol default-deny-all -o jsonpath='{.spec.podSelector} {.spec.policyTypes}{"\n"}'
+kubectl -n p05-capstone exec p05-capstone-foothold -- sh -c 'curl -sS --connect-timeout 5 --max-time 8 -o /dev/null -w "postgres:5432 TCP connect time: %{time_connect}\n" telnet://postgres.p05-capstone.svc.cluster.local:5432 </dev/null; true'
+docker exec "$NODE" sh -c 'echo "plaintext password matches: $(grep -a -c devpassword /var/lib/etcd/member/snap/db)"'
+docker exec "$NODE" sh -c 'echo "CNI configuration on the node: $(ls /etc/cni/net.d | tr "\n" " ")"; echo "kindnet containers running: $(crictl ps --name kindnet -q | wc -l)"'
 ```
 
 <!-- gate: output -->
@@ -1037,6 +1074,19 @@ the marker file. It prints the count of `p05-capstone` namespaces that remain.
 It does not delete the three PriorityClasses that the bookstore base defines.
 Other bookstore labs use them, so the lab applies them and leaves them in
 place.
+
+**Check your work.** Before you run the commands below, run
+`make lab-check CH=05.10` from the repository root. It tells you which points
+of the hardened state are done and which are not yet. It does not cover the attack steps or
+kube-bench. The point about the catalog already passes after step 1.
+
+```sh
+kubectl delete ns p05-capstone p05-capstone-bench --ignore-not-found --wait=true
+kubectl delete validatingadmissionpolicybinding p05-capstone-digest-pinned --ignore-not-found
+kubectl delete validatingadmissionpolicy p05-capstone-digest-pinned --ignore-not-found
+docker exec "$NODE" rm -f /tmp/p05-capstone-escape-marker
+kubectl get ns | grep -c p05-capstone | awk '{print "p05-capstone namespaces left:", $1}'
+```
 
 <!-- gate: output -->
 
