@@ -110,6 +110,7 @@ NAME_BEFORE = re.compile(r"\b(?!(?:A|An|And|Any|As|At|Both|But|By|Each|Every|For
 NAME_AFTER = re.compile(r"\s+[A-Z][a-z]")                    # "the Secret Manager"
 BLOCK_END = re.compile(r"</?(?:p|li|td|tr|ul|ol|div|h[1-6]|pre|table|blockquote)\b")
 # "**Taint.** A mark on a node ...": the chapter explains the term itself.
+FOLD = re.compile(r"<details\b.*?</details>", re.S)
 EXPLAINED = re.compile(r"<(?:p|li|td)>\s*<strong>([^<]{2,60}?)[.:]?</strong>")
 
 
@@ -219,7 +220,9 @@ def terms_in(text: str, book: Book) -> set[glossary.Entry]:
 
 
 def explained(html: str, book: Book) -> set[glossary.Entry]:
-    """The terms that a chapter explains itself, or that are in its title."""
+    """The terms that a chapter explains itself, or that are in its title. A
+    fold-out does not count: what it says is closed to a reader of the text."""
+    html = FOLD.sub("", html)
     title = re.search(r"<h1\b.*?</h1>", html, re.S)
     out = terms_in(re.sub(r"<[^>]+>", " ", title[0]), book) if title else set()
     for bold in EXPLAINED.finditer(html):

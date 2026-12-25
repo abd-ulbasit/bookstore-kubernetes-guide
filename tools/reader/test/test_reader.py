@@ -338,6 +338,11 @@ class Meanings(unittest.TestCase):
         self.assertEqual(self.marked("<h1>The CNI</h1>" + text), ["NetworkPolicy"])
         self.assertEqual(self.marked(text + "<ul><li><strong>CNI.</strong> The plugin that</li></ul>"), ["NetworkPolicy"])
 
+    def test_an_answer_does_not_explain_a_term_for_the_chapter(self):
+        text = ("<p>Pick a CNI.</p><details><summary>Show answer</summary>"
+                "<p><strong>CNI</strong> wires Pods.</p></details>")
+        self.assertEqual(self.marked(text), ["CNI"])
+
     def test_a_section_takes_only_so_many_and_the_rare_ones_first(self):
         html = "<p>A Pod, a CNI, a NetworkPolicy, an ephemeral container.</p><h2>B</h2><p>One Pod and a CNI.</p>"
         common = collections.Counter({self.entries[1]: 190})
