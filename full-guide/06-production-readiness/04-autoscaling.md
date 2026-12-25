@@ -715,6 +715,8 @@ image:
 Check that the render uses those digests:
 
 ```sh
+helm repo add kedacore https://kedacore.github.io/charts
+helm repo update
 helm template keda kedacore/keda --version 2.21.0 --namespace keda \
   -f keda-values.yaml --include-crds | grep -E 'image: .*ghcr.io/kedacore'
 ```
@@ -731,8 +733,6 @@ dry run runs the PodSecurity admission check on each Deployment's pod template,
 so the count of PodSecurity warnings should be zero:
 
 ```sh
-helm repo add kedacore https://kedacore.github.io/charts
-helm repo update
 kubectl create namespace keda
 kubectl label namespace keda \
   pod-security.kubernetes.io/enforce=restricted \
