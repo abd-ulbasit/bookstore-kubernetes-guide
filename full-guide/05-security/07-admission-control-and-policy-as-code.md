@@ -2517,6 +2517,14 @@ configurations stay, what that does to writes, and the documented way out.
 The steps ran on the third recording's Kyverno, with the `ClusterPolicy`
 allow-list in place.
 
+If you deleted `default-deny` for the Gatekeeper section, apply it again first.
+A rule that matches Namespaces is what puts them on Kyverno's webhooks:
+
+```sh
+kubectl apply -f policy-default-deny.yaml
+kubectl wait --for=condition=Ready clusterpolicy/default-deny --timeout=120s
+```
+
 Kyverno installs eight webhook configurations. The recording listed them right
 after the install:
 
@@ -2751,6 +2759,8 @@ node selector, and waits for the Deployment:
 ```sh
 kubectl -n kyverno patch deploy kyverno-admission-controller --type merge -p '{"spec":{"strategy":{"rollingUpdate":{"maxSurge":1,"maxUnavailable":"40%"},"type":"RollingUpdate"},"template":{"spec":{"nodeSelector":null}}}}'
 kubectl -n kyverno wait --for=condition=Available deploy/kyverno-admission-controller --timeout=180s
+# The webhooks come back a moment later. Wait until the rule refuses again.
+until kubectl apply --dry-run=server -f refused.yaml 2>&1 | grep -q BK-LAB; do sleep 3; done
 ```
 
 <!-- gate: output -->
@@ -2817,6 +2827,7 @@ admitted:
 
 ```sh
 kubectl -n kyverno scale deploy kyverno-admission-controller --replicas=0
+kubectl -n kyverno wait --for=delete pod -l app.kubernetes.io/component=admission-controller --timeout=180s
 kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -c resource
 kubectl apply -f refused.yaml; echo "apply exit=$?"
 ```
@@ -2838,6 +2849,7 @@ recreated the two configurations, and the refusal came back:
 ```sh
 kubectl -n policy delete pod refused --force --grace-period=0
 kubectl -n kyverno scale deploy kyverno-admission-controller --replicas=1
+until kubectl apply --dry-run=server -f refused.yaml 2>&1 | grep -q BK-LAB; do sleep 3; done
 kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep resource
 kubectl apply -f refused.yaml; echo "apply exit=$?"
 ```
