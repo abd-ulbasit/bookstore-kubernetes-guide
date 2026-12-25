@@ -564,7 +564,7 @@ Cluster its own ServiceAccount.
 The `pg-*.bookstore-platform.example.com` names in these manifests are
 placeholders, and nothing in this tree creates them. Where the clusters can
 reach each other, replace each one with a DNS name that reaches that cluster's
-primary Service.
+primary.
 
 The lab has one cluster and no CNPG CRDs, so it cannot apply these manifests.
 Its check validates both against the chart's CRD schema, offline.
