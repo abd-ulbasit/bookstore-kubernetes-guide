@@ -401,7 +401,11 @@ argocd app history bookstore-catalog-us-east | head -4
 Before a rollback that deploys an older digest, check that digest. A git revert, or a commit that re-pins an older digest, deploys it
 again. An abort keeps the stable ReplicaSet that already runs, so it
 pulls nothing new. Name the image by digest, because a tag can move
-([15.04](04-multi-environment-promotion.md)).
+([15.04](04-multi-environment-promotion.md)). In the block, `<TARGET-SHA>` is
+the GitOps commit you roll back to, `<PATH-TO-ROLLOUT>` is the Rollout file
+in that repository, `<TARGET-DIGEST>` is the digest the first command prints,
+and `<WORKFLOW-SUBJECT>` and `<OIDC-ISSUER>` are the signing identity and
+issuer of [15.03](03-image-signing-and-provenance.md).
 
 ```sh
 # The target digest, from the Git revision you roll back to.
@@ -586,6 +590,10 @@ drills write theirs by hand, because the example tree has no exercise
 scripts for them yet.
 
 ### 5a to 5l. Online schema migrations on a live table (run)
+
+**Run it with its script.** The blocks in steps 5a to 5l show what
+[labs/15-07-migrations.sh](../examples/security-lab/labs/15-07-migrations.sh)
+runs, so do not paste them one by one.
 
 Steps 5a to 5l run the schema changes that the review standard below
 warns about, against a table that is being written to while they run. The

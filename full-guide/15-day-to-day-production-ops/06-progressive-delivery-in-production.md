@@ -482,7 +482,8 @@ number of failures the metric tolerates, so with `failureLimit: 2` the first
 two failed measurements are allowed and the third fails the run. The API
 type's comment describes it as the maximum number of failures allowed before
 the metric is considered Failed. The `on-rollout-aborted` trigger then sends the
-page (Production notes). Find the failing run from the cluster:
+page (Production notes). Find the failing run from the cluster. `<name>` in
+the second command is a name that the first one prints:
 
 ```sh
 kubectl get analysisruns -n bookstore-platform-catalog

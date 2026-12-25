@@ -215,6 +215,11 @@ flowchart TD
 
 ## Hands-on with the Bookstore Platform
 
+**Placeholders.** Fill in these words before you run a command that holds
+them. `<OWNER>` and `<REPO>` are your GitHub owner and repository, `<REGISTRY>`
+is your ECR registry, `<IMAGE>` is the image's name with its registry, and
+`<DIGEST>` is the digest that your pipeline pushed.
+
 **Assumed working directory: the guide repo root (`full-guide/`).** Signing
 happens in CI, never from a laptop: a signature made with your own login
 carries your identity, and the rule below rejects it. The hands-on has three

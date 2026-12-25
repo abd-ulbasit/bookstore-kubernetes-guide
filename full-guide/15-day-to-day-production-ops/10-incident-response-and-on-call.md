@@ -360,6 +360,11 @@ flowchart TB
 
 ## Hands-on with the Bookstore Platform
 
+**Placeholders.** Fill in these words before you run a command that holds
+them. `<APP>` is the Argo CD application of the service, `<DEPLOYMENT>` is the
+Deployment you are rolling back, and `<LABEL>` is the value of its `app`
+label.
+
 ### 0. Prerequisites
 
 - [Part 13 ch.09](../13-grand-capstone-bookstore-platform/09-observability-otel-tempo-loki-prometheus-grafana.md)

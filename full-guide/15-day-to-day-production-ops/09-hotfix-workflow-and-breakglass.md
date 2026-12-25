@@ -305,6 +305,14 @@ flowchart LR
 
 ## Hands-on with the Bookstore Platform
 
+**Placeholders.** Fill in these words before you run a command that holds
+them. `<PR_NUMBER>` and `<CLEANUP_PR>` are the numbers of the hotfix and
+cleanup pull requests, and `<PR>` is the same as the first. `<RUN_ID>` is the
+run ID that `gh run list` prints. `<TRAIL_NAME>` is the name of your
+CloudTrail trail, and `<TERRAFORM_DIR>` is your Terraform root, which in this
+guide is `examples/bookstore-platform/terraform`. `<APP>` is the Argo CD
+application that you sync.
+
 We walk through a simulated P0 hotfix end-to-end: declaration, fix,
 fast-path CI, admin merge, Argo CD sync, verification, cleanup,
 postmortem. Then we exercise the breakglass role in a dev account.
@@ -588,6 +596,13 @@ terraform -chdir=<TERRAFORM_DIR> plan -refresh-only \
 ```
 
 ### Break-glass inside the cluster: a grant that expires (kind)
+
+**Run it with its script.** The blocks in steps 8a to 8k show what
+[labs/15-09-breakglass.sh](../examples/security-lab/labs/15-09-breakglass.sh)
+runs, so do not paste them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/15-09-breakglass.sh`.
+It needs GNU `date` and makes its own kind cluster.
 
 The AWS role above ends by itself after one hour, and it never touches
 Kubernetes. The cluster is a separate system with its own permissions, and it

@@ -699,6 +699,8 @@ spec:
     volumeSnapshotLocations: [default]
 ```
 
+Save the three schedules above as `velero-23-scheme.yaml`.
+
 ```bash
 # First delete the default schedule:
 kubectl -n velero delete schedule nightly-cluster-backup

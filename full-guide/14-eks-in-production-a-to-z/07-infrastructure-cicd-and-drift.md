@@ -292,6 +292,13 @@ Order of defense:
 
 ## Hands-on with the Bookstore Platform
 
+**Placeholders.** Fill in these words before you run a command that holds
+them. `<ORG>` and `<REPO>` are your GitHub organisation and repository.
+`<AWS_ACCOUNT_ID>` and `<REGION>` are the account and Region you deploy to.
+`<SECURITY_GROUP_ID>` is the group that the drift plan names.
+`<TFSTATE_BUCKET_NAME>` is your Terraform state bucket
+([14.01](./01-terraform-state-in-production.md)).
+
 ### 0. Prerequisites
 
 - A GitHub repository containing the bookstore-platform tree (or a

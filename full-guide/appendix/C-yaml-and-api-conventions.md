@@ -61,6 +61,9 @@ The server refuses both forms in a `restricted` namespace. This is a
 deliberate failure: a Pod whose `securityContext:` is empty, with the rest of
 the Pod written out, applied with a server dry run. The `{}` form
 (`securityContext: {}`) is refused the same way.
+To try it, save a Pod named `null-sc`, with one container and a line
+`securityContext:` with nothing under it, as `null-sc.yaml`. The whole file is
+in [the transcript](../examples/security-lab/evidence/ap-C.txt).
 
 ```sh
 kubectl apply --dry-run=server -f null-sc.yaml -n bookstore
@@ -136,6 +139,9 @@ leading/trailing `---` is harmless. Helm renders one multi-doc stream; Kustomize
 emits one ordered multi-doc stream.
 
 ### Quick YAML self-check
+
+In this and the later command blocks, `manifest.yaml`, `d.yaml` and
+`old.yaml` stand for a file of your own.
 
 ```sh
 kubectl apply --dry-run=client -f manifest.yaml      # parse and check the schema, no write

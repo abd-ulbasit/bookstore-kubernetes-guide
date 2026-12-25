@@ -508,7 +508,7 @@ Error: Error acquiring the state lock
 ```
 
 Verify nobody else is actively applying (Slack-ask the team), then
-force-unlock:
+force-unlock. `<UUID>` is the `ID` in the lock error above:
 
 ```bash
 terraform force-unlock <UUID>

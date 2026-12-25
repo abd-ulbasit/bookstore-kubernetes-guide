@@ -356,6 +356,8 @@ RECOMMENDATION FOR BOOKSTORE-PLATFORM:
 
 ## Hands-on with the Bookstore Platform
 
+**Placeholders.** `<CLUSTER-NAME>` below is the name of your EKS cluster.
+
 ### 0. Prerequisites
 
 This chapter's hands-on is **opt-in and destructive**. It migrates

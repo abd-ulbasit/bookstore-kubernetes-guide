@@ -263,6 +263,11 @@ The cheapest path for AWS service traffic is, in order:
 
 ## Hands-on with the Bookstore Platform
 
+**Placeholders.** Fill in these words before you run a command that holds
+them. `<FLOW_LOGS_IAM_ROLE_ARN>` is the ARN of an IAM role that VPC Flow Logs
+may assume to write to CloudWatch Logs. `<APP_NAMESPACE>` and `<POD>` name a
+Pod of yours, and `<REGION>` is its cluster's Region.
+
 ### 0. Prerequisites
 
 - The bookstore-platform tree applied; cluster reachable via `kubectl`.

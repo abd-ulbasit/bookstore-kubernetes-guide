@@ -250,6 +250,9 @@ EKS practical:
 
 ## Hands-on with the Bookstore Platform
 
+**Placeholders.** In the commands below, `<ID>` is one of the update IDs that
+`aws eks list-updates` prints.
+
 ### 0. Prerequisites
 
 - The bookstore-platform tree applied; cluster reachable via `kubectl`.
