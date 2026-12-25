@@ -13,6 +13,8 @@ docs_dir: full-guide
 # Extra stylesheets layered AFTER the Material theme. Paths are relative to
 # docs_dir (full-guide/).
 extra_css:
+  # Written by tools/diagrams/hook.py: the @font-face rules of the two fonts.
+  - assets/fonts/fonts.css
   - stylesheets/paper-theme.css
   - stylesheets/code-overflow.css
   - stylesheets/diagrams.css
@@ -26,6 +28,9 @@ extra_javascript:
 
 theme:
   name: material
+  # No Google Fonts: the site serves Roboto and Roboto Mono itself
+  # (assets/fonts/, written by tools/diagrams/hook.py; docs/adr/0012).
+  font: false
   features:
     - navigation.tabs
     - navigation.top

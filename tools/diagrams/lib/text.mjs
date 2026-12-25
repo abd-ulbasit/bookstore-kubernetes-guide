@@ -1,8 +1,8 @@
 // Text sizes and line breaks, measured with the Roboto the site loads.
 //
-// Material asks Google Fonts for Roboto 300, 400 and 700. The @fontsource
-// package holds the same family, cut into the same character sets, so widths
-// here are the widths a browser gets.
+// The site serves the woff2 files of the same @fontsource package
+// (../hook.py), so widths here are the widths a browser gets. This reads the
+// package's woff files, which hold the same glyphs.
 
 import fs from "node:fs";
 import { createRequire } from "node:module";
