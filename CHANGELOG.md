@@ -188,8 +188,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   not on every interface of your machine.
 - `make lab-start CH=09.01` stops before it deletes a used cluster if another
   program has port 80 or 443. Before, the creation failed after the deletion.
-- Chapter 11.01 gives the commands that start the two clients of its
-  NetworkPolicy test, and puts your node's address into the policy.
+- Chapter 11.01 creates its cluster before the first command that needs one, and
+  not after cert-manager is installed. It ends the outage of its failure lab
+  before the NetworkPolicy test, starts that test's two clients, puts your
+  node's address into the policy, and says what the operator's own Pod answers.
 
 ### Added
 - `make lab-start CH=02.03` brings a local kind cluster to the first step of a

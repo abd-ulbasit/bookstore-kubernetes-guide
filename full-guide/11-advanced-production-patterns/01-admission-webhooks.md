@@ -280,9 +280,11 @@ deprecated aliases for the `runtime.Object` forms of these interfaces.
 
 [`config/webhook/manifests.yaml`](../examples/bookstore/operator/config/webhook/manifests.yaml)
 holds the `MutatingWebhookConfiguration` and `ValidatingWebhookConfiguration`.
-The settings are the chapter, so read them deliberately:
+The settings are the chapter, so read them deliberately. The dry-run asks an API
+server for the schema, so create the cluster of this hands-on first:
 
 ```sh
+kind create cluster --name bookstore
 kubectl apply --dry-run=client -f examples/bookstore/operator/config/webhook/manifests.yaml
 # mutatingwebhookconfiguration.../bookstore-operator-mutating-webhook-configuration created (dry run)
 # validatingwebhookconfiguration.../bookstore-operator-validating-webhook-configuration created (dry run)
@@ -325,8 +327,9 @@ and only to the namespaces it names.
 
 ### 2. The honest local story + TLS (cert-manager, pinned)
 
-> **What is and isn't locally reproducible.** The Go server, `go vet`,
-> `docker build`, and every manifest dry-run run **anywhere with no cluster**.
+> **What is and isn't locally reproducible.** The Go server, `go vet` and
+> `docker build` run **anywhere with no cluster**, and a manifest dry-run needs
+> only an API server to ask for the schema.
 > Seeing the webhook *fire* needs a kind cluster + cert-manager + the operator
 > deployed (below); fully reproducible locally, just not zero-setup. Webhook
 > TLS is **mandatory** (the apiserver only calls HTTPS endpoints whose cert
@@ -360,12 +363,11 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
 ```
 
-Save that as `cert-manager-namespace.yaml`, create the cluster, then install
-the pinned chart. The chart installs cluster-scoped CRDs and webhooks, so run
-this only on a cluster you own.
+Save that as `cert-manager-namespace.yaml`, then install the pinned chart. The
+chart installs cluster-scoped CRDs and webhooks, so run this only on a cluster
+you own.
 
 ```sh
-kind create cluster --name bookstore
 CERT_MANAGER_CHART_VERSION=v1.21.3        # jetstack/cert-manager chart (pin)
 kubectl apply -f cert-manager-namespace.yaml
 helm repo add jetstack https://charts.jetstack.io
@@ -404,7 +406,7 @@ restricted-compliant: `runAsNonRoot`, UID 65532, `drop: ["ALL"]`, seccomp
 [ch.02](02-operator-development.md) covers the operator side in depth):
 
 ```sh
-# The cluster and cert-manager are there since step 2. Load the operator image
+# The cluster is there since step 1 and cert-manager since step 2. Load the operator image
 # (the four app images are not needed here: the webhook acts on any Pod).
 cd examples/bookstore/operator
 docker build -t bookstore/operator:dev .
