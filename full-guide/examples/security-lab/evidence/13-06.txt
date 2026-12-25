@@ -844,8 +844,8 @@ Deleted: sha256:07e7c347e4e125533906c99b7a8353f84663648b5a817b53b9de561eaef26e22
 
 # Runner recording for 13-grand-capstone-bookstore-platform/05-search-and-product-discovery.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51750904025 (attempt 1)
-# Commit: c3ec10d3afd48dbe65705670330a63cdd6133129
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/51766792769 (attempt 1)
+# Commit: fee98f15b891492fb859d761fbcd1d16bb29bd60
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -858,8 +858,11 @@ Deleted: sha256:07e7c347e4e125533906c99b7a8353f84663648b5a817b53b9de561eaef26e22
 # blocks). Nothing else is edited.
 #
 ## step 1: PostgreSQL with logical WAL, one broker, one Connect worker
-$ docker image inspect --format '{{join .RepoDigests "\n"}}' "$CONNECT"
-quay.io/debezium/connect@sha256:033400cb751941c8ccf55e8776ea6fe7c92b460a44f9f08c3b989acb1f659204
+$ curl -fsSL --retry 3 -o "$WORK/$PLUGIN" "$PLUGIN_URL"
+openssl dgst -sha512 -r "$WORK/$PLUGIN" | cut -d' ' -f1
+600d5d9de7ae7a40ad5b5ffd7b8dc02a59b70e5bb9c69ea95091ffe164df07d30394f546544575a430c4362e9c763282b2bca7019f71932d07ed05d59537cba5
+
+The checksum is the pinned one.
 
 $ rest http://localhost:8083/connector-plugins | tr '}' '\n' | grep -o 'postgresql.PostgresConnector[^}]*'
 sql -At -c "SELECT rolname || ' superuser=' || rolsuper || ' replication=' || rolreplication FROM pg_roles WHERE rolname = 'debezium'" -c "SHOW wal_level"
@@ -874,7 +877,7 @@ sql -c "INSERT INTO books VALUES ('k8s-in-action', 'Kubernetes in Action', 'Mark
 message books.cdc
 sql -At -c "SELECT slot_name, plugin, active FROM pg_replication_slots ORDER BY 1"
 books connector=RUNNING task=RUNNING
-__debezium.context.connectorLogicalName:books,__debezium.context.taskId:0,__debezium.context.connectorName:postgresql,__debezium.context.runId:01a2ac34-a4e3-7e49-a75b-3f6370670a0a {"id":"k8s-in-action"}  {"id":"k8s-in-action","title":"Kubernetes in Action","author":"Marko Luksa","price":"49.99","tenant_id":"acme-books"}
+__debezium.context.connectorLogicalName:books,__debezium.context.taskId:0,__debezium.context.connectorName:postgresql,__debezium.context.runId:01a2aca5-9685-713e-ae93-3149a2c39557 {"id":"k8s-in-action"}  {"id":"k8s-in-action","title":"Kubernetes in Action","author":"Marko Luksa","price":"49.99","tenant_id":"acme-books"}
 books_pub|pgoutput|t
 
 ## step 3: 13.06: the outbox event router. Deliberate failure: the fragment as the chapter first had it
@@ -891,14 +894,14 @@ PUT named: HTTP 201
 $ state named
 message outbox.event.orders
 named connector=RUNNING task=RUNNING
-__debezium.context.connectorLogicalName:named,__debezium.context.taskId:0,__debezium.context.connectorName:postgresql,__debezium.context.runId:01a2ac35-595f-77ba-8553-76ea522bdcbf,id:6f1c1d2e-0000-4000-8000-000000000001 "order-17"  {"total_cents":4999,"schema_version":1}
+__debezium.context.connectorLogicalName:named,__debezium.context.taskId:0,__debezium.context.connectorName:postgresql,__debezium.context.runId:01a2aca6-4964-7660-8d59-1ce9694a3bd1,id:6f1c1d2e-0000-4000-8000-000000000001 "order-17"  {"total_cents":4999,"schema_version":1}
 
 ## step 4: footprint
 $ docker stats --no-stream --format '{{.Name}} memory {{.MemUsage}}' "$BROKER" "$DB" "$CON"
 cat /proc/pressure/memory
-p13-05-kafka memory 406.9MiB / 1GiB
-p13-05-db memory 36.2MiB / 512MiB
-p13-05-connect memory 501MiB / 1GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=704
-full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+p13-05-kafka memory 408MiB / 1GiB
+p13-05-db memory 37.84MiB / 512MiB
+p13-05-connect memory 615.9MiB / 1GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1
 

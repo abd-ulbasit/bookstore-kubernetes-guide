@@ -68,9 +68,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The lab was recorded again and the chapter's figures follow.
 
 ### Fixed
-- The Debezium Connect image in the 13.05 and 13.06 lab is named by tag,
-  because quay.io lets the older digests of that rebuilt tag expire; the run
-  prints the digest it pulled. 13.05 and 13.06 were recorded again.
+- The lab of 13.05 and 13.06 runs Kafka's own Connect worker with the Debezium
+  plugin from Maven Central, checked by its SHA-512. It used Debezium's image
+  by digest, and quay.io lets the older digests of that rebuilt tag expire.
+  13.05 and 13.06 were recorded again.
 - The block in 05.07 that removes Kyverno was run as printed (step 17i).
 - `labs/05-07.sh` can be started by the `lab-on-runner` workflow.
 - 07.03's pre-commit step removed `/tmp/bookstore` before it wrote there. It
