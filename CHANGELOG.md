@@ -68,6 +68,21 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The lab was recorded again and the chapter's figures follow.
 
 ### Fixed
+- Self-test answers render on the site. Code, bold, links and lists showed as
+  Markdown source in more than half of the fold-outs, and placeholders such as
+  `<pod>` were read as HTML and disappeared. Question numbers that started
+  again at 1 count on. Answers no longer appear in search results or carry
+  glossary marks, and the answers of Appendix G render on GitHub.
+- Hands-on steps in 00.04, 05.04, 05.06, 05.07 and 05.10 can be followed by
+  hand: helpers are defined, files named, variables set and missing commands
+  shown. 05.06 section 6 and 11.11 say which blocks report a script.
+- Manifests that were applied but never named are named in 02.04, 05.02,
+  06.06, 10.06, 11.09, 14.09 and 14.12, and 10.04, 10.06 and 14.06 say which
+  variables to set.
+- 15.10's quick reference applies the file that the chapter saves, and 15.09
+  says what `breakglass-binding.yaml` is.
+- A trailing comment on a `sleep` in 05.07, and two apostrophes in comments in
+  10.06, no longer break the pasted block in an interactive zsh.
 - The lab of 13.05 and 13.06 runs Kafka's own Connect worker with the Debezium
   plugin from Maven Central, checked by its SHA-512. It used Debezium's image
   by digest, and quay.io lets the older digests of that rebuilt tag expire.
