@@ -155,6 +155,9 @@ class Proof:
         began = time.monotonic()
         self.bash(walk_script(lab), lab.proof.get("directory", "."))
         print(f"\nThe commands took {labs.took(time.monotonic() - began)}.")
+        print("The memory of the cluster's nodes after them:", flush=True)
+        nodes = subprocess.run(["kind", "get", "nodes", "--name", lab.cluster], stdout=subprocess.PIPE, encoding="utf-8").stdout.split()
+        subprocess.run(["docker", "stats", "--no-stream", "--format", "  {{.Name}} {{.MemUsage}}", *nodes])
 
     def report(self) -> int:
         print(f"\n### {self.lab.id}: {'DID NOT HOLD' if self.failures else 'all held'}\n")

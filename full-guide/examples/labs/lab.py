@@ -121,7 +121,7 @@ class Chapter:
 
     def yaml(self, texts: list[str]) -> str:
         """The YAML the chapter shows, one block for each text, as one file."""
-        return "---\n".join(self._one(text, ("yaml", "yml")).body for text in texts)
+        return "---\n".join(self._one(text, ("yaml", "yml", "json")).body for text in texts)
 
     def sections(self, first: str, last: str) -> list[Fence]:
         """Every shell block from the first step's heading to the end of the last step."""
@@ -771,6 +771,8 @@ class Checker:
             return False, str(exc), self.shown(check)
         if check.get:
             known, found = self.kubectl_get(check.get)
+            if check.body:  # output that no two clusters share, such as a trace
+                return known and bool(re.search(check.body, found)), found[:200] or "nothing", check
             return known and same_words(found, check.expect), found or "nothing", check
         if check.lookup:
             result = self.probes.sh(place, ["getent", "ahostsv4", check.lookup], 30)
