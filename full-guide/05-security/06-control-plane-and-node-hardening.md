@@ -183,10 +183,13 @@ away:
 
 ### 1. The settings the node runs with
 
-The lab reads three files from the node. `$NODE` is the node's name from
-`kubectl get nodes`.
+The lab reads three files from the node. To run sections 1 to 5 by hand, work
+in one shell from an empty directory. `NODE` is the control-plane node's name
+and `NODE_IP` its address inside the cluster, which sections 3 and 4 use:
 
 ```sh
+NODE=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+NODE_IP=$(kubectl get node "$NODE" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
 docker exec $NODE grep -n -E '^readOnlyPort|^  anonymous:|enabled: |^  mode: ' /var/lib/kubelet/config.yaml
 docker exec $NODE grep -n -E 'kube-apiserver$|anonymous|profiling|authorization-mode' /etc/kubernetes/manifests/kube-apiserver.yaml
 docker exec $NODE grep -n -E 'client-cert-auth|listen-client-urls' /etc/kubernetes/manifests/etcd.yaml
@@ -386,7 +389,21 @@ baseline forbids both, so the namespace is labelled `privileged`, and the Job
 carries the marker. It still drops every capability, adds back only
 `DAC_READ_SEARCH`, and mounts the root filesystem read-only.
 
+Save the three blocks above in one file, `kube-bench.yaml`, with a line
+holding `---` between them. The first command below makes the unpinned copy.
+
 ```sh
+sed '/args:/d' kube-bench.yaml > kube-bench-auto.yaml
+# wait_job: 0 when the Job completes, 1 when it fails, 2 after 6 minutes.
+wait_job() {
+  local i
+  for i in $(seq 1 120); do
+    [ "$(kubectl -n kube-bench get job kube-bench -o jsonpath='{.status.succeeded}')" = 1 ] && return 0
+    [ "$(kubectl -n kube-bench get job kube-bench -o jsonpath='{.status.failed}')" = 1 ] && return 1
+    sleep 3
+  done
+  return 2
+}
 kubectl apply -f kube-bench-auto.yaml
 wait_job; echo "job status: $? (0 complete, 1 failed, 2 timed out)"
 kubectl -n kube-bench logs job/kube-bench > kb-auto.txt
@@ -544,6 +561,8 @@ spec:
         name: kube-root-ca.crt
 ```
 
+Save it as `probe.yaml`.
+
 ```sh
 kubectl apply -f probe.yaml
 kubectl -n attack wait --for=condition=Ready pod/probe --timeout=180s
@@ -622,7 +641,8 @@ WebSocket upgrade over HTTP GET.
 
 The monitoring agent below holds a dedicated token, and it is the one Pod in
 this section that mounts one. The baseline allows that only with a dedicated
-ServiceAccount, which this Pod has.
+ServiceAccount, which this Pod has. Save this block as `stats-agent.yaml`, the
+next as `node-stats.yaml` and the one after it as `node-pods.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -726,7 +746,7 @@ the one object in this chapter that is deliberately broad, and it is not a
 pattern to copy. The static gate flags it as a high finding, KSV-0047, which
 reads "do not allow privilege escalation from node proxy". The block therefore
 carries the insecure marker. The gate's stale check keeps that honest: the
-marker is valid only while the finding holds.
+marker is valid only while the finding holds. Save it as `node-proxy.yaml`.
 
 <!-- gate: insecure-on-purpose -->
 
@@ -759,14 +779,14 @@ subjects:
 kubectl apply -f stats-agent.yaml
 kubectl apply -f node-stats.yaml
 kubectl -n kubelet-authz wait --for=condition=Ready pod/stats-agent --timeout=180s
-kubectl exec -n kubelet-authz stats-agent -- env NODE_IP=$NODE_IP sh -c 'T=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token); for p in /stats/summary /pods /containerLogs/kubelet-authz/none/none; do curl -sk -o /dev/null -w "$p, nodes/stats only: %{http_code}\n" -H "Authorization: Bearer $T" --max-time 5 https://$NODE_IP:10250$p; done'
+kubectl exec -n kubelet-authz stats-agent -- env NODE_IP=$NODE_IP sh -c 'T=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token); for p in /stats/summary /metrics /pods /healthz /containerLogs/kubelet-authz/none/none; do curl -sk -o /dev/null -w "$p, nodes/stats only: %{http_code}\n" -H "Authorization: Bearer $T" --max-time 5 https://$NODE_IP:10250$p; done'
 kubectl apply -f node-pods.yaml
 sleep 35
-kubectl exec -n kubelet-authz stats-agent -- env NODE_IP=$NODE_IP sh -c 'T=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token); for p in /stats/summary /pods /containerLogs/kubelet-authz/none/none; do curl -sk -o /dev/null -w "$p, with nodes/pods added: %{http_code}\n" -H "Authorization: Bearer $T" --max-time 5 https://$NODE_IP:10250$p; done'
+kubectl exec -n kubelet-authz stats-agent -- env NODE_IP=$NODE_IP sh -c 'T=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token); for p in /stats/summary /metrics /pods /healthz /containerLogs/kubelet-authz/none/none; do curl -sk -o /dev/null -w "$p, with nodes/pods added: %{http_code}\n" -H "Authorization: Bearer $T" --max-time 5 https://$NODE_IP:10250$p; done'
 kubectl apply -f node-proxy.yaml
 sleep 35
-kubectl exec -n kubelet-authz stats-agent -- env NODE_IP=$NODE_IP sh -c 'T=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token); curl -sk -o /dev/null -w "/containerLogs, with the broad nodes/proxy grant: %{http_code}\n" -H "Authorization: Bearer $T" --max-time 5 https://$NODE_IP:10250/containerLogs/kubelet-authz/none/none'
-kubectl delete clusterrolebinding node-proxy clusterrole node-proxy --ignore-not-found
+kubectl exec -n kubelet-authz stats-agent -- env NODE_IP=$NODE_IP sh -c 'T=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token); for p in /metrics /healthz /containerLogs/kubelet-authz/none/none; do curl -sk -o /dev/null -w "$p, with the broad nodes/proxy grant: %{http_code}\n" -H "Authorization: Bearer $T" --max-time 5 https://$NODE_IP:10250$p; done'
+kubectl delete clusterrolebinding/node-proxy clusterrole/node-proxy --ignore-not-found
 sleep 310
 kubectl exec -n kubelet-authz stats-agent -- env NODE_IP=$NODE_IP sh -c 'T=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token); curl -sk -o /dev/null -w "/containerLogs, after the broad grant is removed: %{http_code}\n" -H "Authorization: Bearer $T" --max-time 5 https://$NODE_IP:10250/containerLogs/kubelet-authz/none/none'
 ```
@@ -876,7 +896,8 @@ change on every run, and `$LAB_PASSWORD` is the string `password`. `$DEX_CA`
 is the CA file from step 6a, `$TOKEN_URL` is Dex's token endpoint through the
 port-forward of step 6c, and `$OIDC_KC` is the kubeconfig that step 6d
 writes. The token variables hold ID tokens, and the chapter never prints
-them.
+them. The blocks of this section report what the script ran and are not
+meant to be typed; run `labs/05-06-oidc.sh` to repeat them.
 
 The transcript numbers these steps 6a to 6i, because they follow its step 6,
 the kubectl check, which is section 5 here. The steps keep the transcript's
