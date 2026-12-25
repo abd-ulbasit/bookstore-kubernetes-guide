@@ -735,9 +735,8 @@ EOF
 Wait until Prometheus scrapes the catalog before you start a canary.
 `helm install --wait` in step 2 does not wait for the Prometheus server, which
 the operator creates afterwards, and the server needs a while to load the
-ServiceMonitor. On the lab's runners the first sample came about three minutes
-after step 2. A canary analysed before then has no series, reads as silent and
-is rolled back. This loop asks Prometheus for up to ten minutes and prints one
+ServiceMonitor, so the first sample can take a few minutes. A canary analysed
+before then has no series, reads as silent and is rolled back. This loop asks Prometheus for up to ten minutes and prints one
 line when the catalog is there:
 
 ```sh
@@ -789,7 +788,10 @@ kubectl patch rollout catalog -n bookstore --type=json \
 
 kubectl wait --for=jsonpath='{.status.phase}'=Degraded rollout/catalog -n bookstore --timeout=600s
 kubectl get analysisrun -n bookstore                 # Failed
-kubectl get replicaset -n bookstore -l app=catalog   # canary goes to 0 in about 30 s
+# The canary Pod goes once the stable ReplicaSet has its 4 Ready Pods again.
+CANARY=$(kubectl get rollout catalog -n bookstore -o jsonpath='{.status.currentPodHash}')
+kubectl wait --for=delete pod -n bookstore -l rollouts-pod-template-hash="$CANARY" --timeout=120s
+kubectl get replicaset -n bookstore -l app=catalog   # the canary is at 0
 ```
 
 The sequence: the canary takes 10% and pauses, then 25% and pauses. At
