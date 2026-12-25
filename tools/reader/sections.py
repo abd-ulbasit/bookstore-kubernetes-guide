@@ -73,9 +73,12 @@ class _Cutter(HTMLParser):
         if tag in VOID:
             return
         if self.skip:
-            # Tolerates an unclosed tag inside the skipped element.
-            while self.skip and self.skip.pop() != tag:
-                pass
+            # Tolerates an unclosed tag inside the skipped element. A </p> that
+            # closes nothing in there ends nothing: Python-Markdown writes a
+            # fold-out in a list item as <p><details>...</p>.
+            if tag in self.skip:
+                while self.skip.pop() != tag:
+                    pass
             return
         if tag == self.heading:
             self.heading = None

@@ -299,8 +299,11 @@ def scan(html: str, path: str, book: Book) -> list[Use]:
                 if not quiet and QUIET.match(title):
                     quiet = level
                 section, heading = section + 1, ""
-            while skip and skip.pop() != name:
-                pass
+            # A </p> that closes nothing in here ends nothing: Python-Markdown
+            # writes a fold-out in a list item as <p><details>...</p>.
+            if name in skip:
+                while skip.pop() != name:
+                    pass
             continue
         if name == "tr":
             cells = 0
