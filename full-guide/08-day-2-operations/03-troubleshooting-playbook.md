@@ -386,6 +386,9 @@ DBG='busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e
 POD=$(kubectl get pod -n bookstore -l app=catalog -o jsonpath='{.items[0].metadata.name}')
 kubectl debug -n bookstore "$POD" --image="$DBG" --profile=restricted \
   -c debug --target=catalog -- sleep 600
+# exec fails until the new container runs, so wait for it
+kubectl wait pod/"$POD" -n bookstore --timeout=60s \
+  --for=jsonpath='{.status.ephemeralContainerStatuses[?(@.name=="debug")].state.running.startedAt}'
 kubectl exec -it -n bookstore "$POD" -c debug -- sh
 ```
 
@@ -489,7 +492,7 @@ the copy is held to the same rules as the original:
 
 ```sh
 kubectl debug -n bookstore "$POD" --copy-to=catalog-debug \
-  --set-image=catalog="$DBG" --profile=restricted -- sleep 600
+  --set-image=catalog="$DBG" -c catalog --profile=restricted -- sleep 600
 kubectl delete pod -n bookstore catalog-debug
 ```
 
@@ -531,6 +534,8 @@ printf '%s\n' '{"securityContext":{"runAsUser":65532}}' > debug-uid.json
 kubectl debug -n bookstore "$POD" --image="$DBG" --profile=restricted \
   --custom=debug-uid.json -c debug-uid --target=catalog -- sleep 600
 rm -f debug-uid.json
+kubectl wait pod/"$POD" -n bookstore --timeout=60s \
+  --for=jsonpath='{.status.ephemeralContainerStatuses[?(@.name=="debug-uid")].state.running.startedAt}'
 kubectl exec -n bookstore "$POD" -c debug-uid -- sh -c 'id -u; wget -qO- http://localhost:8080/healthz; echo; tr "\0" " " < /proc/1/cmdline; echo; tr "\0" "\n" < /proc/1/environ | grep -c "^DB_DSN="'
 ```
 
