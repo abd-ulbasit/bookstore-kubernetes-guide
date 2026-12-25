@@ -124,8 +124,8 @@ apiServer extra argument, and removing it there is what removes
 
 ### Which API versions the new server still serves
 
-Beta API versions are off by default unless they were introduced before
-1.22. They are on when `--runtime-config` turns them on ([API
+A beta API that is new since Kubernetes 1.24 is off by default
+([KEP-3136][kep-3136]). It is on when `--runtime-config` turns it on ([API
 versioning][api-ver]). The lab turned on `networking.k8s.io/v1beta1` and
 `storage.k8s.io/v1beta1`, and a `kubectl get` on a ServiceCIDR printed a
 deprecation warning. After the upgrade both groups were gone from
@@ -1041,8 +1041,8 @@ the binary is newer. See the [compatibility version page][compat].
 
 An API version can be deprecated and still served. The lab's cluster had
 `networking.k8s.io/v1beta1` and `storage.k8s.io/v1beta1` switched on through
-`runtimeConfig`, because built-in beta versions are off by default unless they
-were introduced before 1.22. The [API overview][api-ver] explains the switch.
+`runtimeConfig`, because a built-in beta API that is new since 1.24 is off by
+default. The [API overview][api-ver] explains the switch.
 On a kubeadm cluster that key becomes an apiserver `--runtime-config` flag
 (step 17).
 
@@ -2933,6 +2933,7 @@ above itself, and skipping a minor is unsupported.
 
 [api-lifecycle]: https://github.com/kubernetes/kubernetes/tree/v1.37.4/staging/src/k8s.io/api
 [api-ver]: https://kubernetes.io/docs/reference/using-api/
+[kep-3136]: https://github.com/kubernetes/enhancements/blob/master/keps/sig-architecture/3136-beta-apis-off-by-default/README.md
 [appendix-c]: ../appendix/C-yaml-and-api-conventions.md
 [applygo]: https://github.com/kubernetes/kubernetes/blob/v1.37.4/cmd/kubeadm/app/cmd/upgrade/apply.go
 [c0004]: ../00-foundations/04-control-plane-deep-dive.md
