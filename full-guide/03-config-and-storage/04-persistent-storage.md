@@ -189,6 +189,10 @@ a default StorageClass (`standard`) already exist. The steps create scratch
 objects in `bookstore` and delete them as they go. The Postgres StatefulSet
 stays.
 
+**Start here directly.** From the repository root, `make lab-start CH=03.04`
+brings a local kind cluster to step 1
+([how it works](../examples/labs/README.md)).
+
 ### 1. Inspect the claim the StatefulSet made
 
 The `volumeClaimTemplates` in
@@ -206,6 +210,13 @@ binds the claim:
           requests:
             storage: 1Gi
         # storageClassName omitted → default class (kind: "standard")
+```
+
+Step 1 lists a second class, `bookstore-local`, which step 2 makes a claim
+from. No earlier chapter applies it, so apply its file first:
+
+```sh
+kubectl apply -f examples/bookstore/raw-manifests/17-storageclass.yaml
 ```
 
 ```sh
@@ -775,6 +786,10 @@ note.txt
 # ...
 directory removed
 ```
+
+**Check your work.** From the repository root, `make lab-check CH=03.04` tells
+you which points of this lab are done and which are not yet. Run it before the
+commands below, which delete what it reads.
 
 Delete the chapter's RBAC and the class, and keep the Postgres StatefulSet:
 
