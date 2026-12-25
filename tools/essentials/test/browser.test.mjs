@@ -265,12 +265,15 @@ test('the self-test line and the notes stand only in the short view', async () =
   await close();
 });
 
+// No self-test of the guide has a list that answers split, so the page gets the
+// mark of one here, to try what the script does with it.
 test('a self-test keeps its question numbers, only in the short view', async () => {
-  const { page, close } = await site.visit(chapterWith(/<ol data-es-from=/));
-  const list = page.locator('ol[data-es-from]').first();
+  const { page, close } = await site.visit(chapterWith(/id="test-your-understanding"[\s\S]*?<ol>/));
+  const list = page.locator('#test-your-understanding ~ ol').first();
+  await list.evaluate((node) => { node.dataset.esFrom = '5'; });
   assert.equal(await list.getAttribute('start'), null);
   await essentials(page).click();
-  assert.equal(await list.getAttribute('start'), await list.getAttribute('data-es-from'));
+  assert.equal(await list.getAttribute('start'), '5');
   await full(page).click();
   assert.equal(await list.getAttribute('start'), null);
   await close();

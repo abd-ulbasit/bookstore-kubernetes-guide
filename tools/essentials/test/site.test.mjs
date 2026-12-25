@@ -130,6 +130,40 @@ function selfTest(html) {
   return wrong;
 }
 
+/** The numbers that the lists of a page's self-test show, fold-outs apart. */
+function shownNumbers(html) {
+  const from = html.indexOf('id="test-your-understanding"');
+  const rest = html.slice(from, html.indexOf('</article>'));
+  const test = rest.slice(0, /<h[12][ >]|$/.exec(rest).index);
+  const numbers = [];
+  const open = [];
+  let next = 1;
+  for (const [tag, slash, name] of test.matchAll(/<(\/?)(details|ol|ul|li)\b[^>]*>/g)) {
+    if (slash) open.pop();
+    else {
+      if (name === 'ol' && !open.length) next = Number(/ start="(\d+)"/.exec(tag)?.[1] ?? 1);
+      if (name === 'li' && open.join() === 'ol') numbers.push(next++);
+      open.push(name);
+    }
+  }
+  return numbers;
+}
+
+test('a self-test shows the question numbers that its Markdown has', () => {
+  let numbered = 0;
+  for (const file of chapters) {
+    const source = fs.readFileSync(path.join(ROOT, 'full-guide', file.replace(/\/index\.html$/, '.md')), 'utf8');
+    const section = /^## test your understanding.*$([\s\S]*?)(?=^##? |(?![\s\S]))/im.exec(source)?.[1] ?? '';
+    // A list in an answer or in code is not a list of questions.
+    const asked = section.replace(/^ *<details[\s\S]*?<\/details>/gm, '').replace(/^(```|~~~)[\s\S]*?^\1/gm, '');
+    const written = [...asked.matchAll(/^(\d+)\. /gm)].map((match) => Number(match[1]));
+    if (!written.length) continue;
+    numbered += 1;
+    assert.deepEqual(shownNumbers(read(file)), written, file);
+  }
+  assert.ok(numbered > chapters.length / 2, `${numbered} chapters`);
+});
+
 test('every question of a self-test has its answer in a fold-out', () => {
   const wrong = chapters.filter((file) => !(file in SHOWN))
     .flatMap((file) => selfTest(read(file)).map((what) => `${file}: ${what}`));
