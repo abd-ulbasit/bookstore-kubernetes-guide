@@ -969,7 +969,13 @@ own. Step 7 ended by deleting the `bookstore` cluster, so create one first.
 The recording used a cluster built as in
 [00.07](../00-foundations/07-local-cluster-setup.md), from
 `examples/security-lab/kind/cluster-restricted-default.yaml`, whose default
-CNI enforces NetworkPolicy. The script makes its own working directory, so
+CNI enforces NetworkPolicy.
+
+**Run it with its script.** The blocks of steps 7a to 7l show what
+[labs/11-10-dora.sh](../examples/security-lab/labs/11-10-dora.sh) runs, so do
+not paste them one by one.
+
+The script makes its own working directory, so
 you can start it from any directory; the recording started it from the
 repository root. From `full-guide/`:
 
@@ -2076,6 +2082,10 @@ takes to reach users, and how often a release fails or needs a fix. This
 section measures the other half of the platform claim, which is whether
 teams are on the road at all. Fast delivery for one team does not show that
 the platform is a product that others use.
+
+**Run it with its script.** The blocks of steps 7m to 7s show what
+[labs/11-10-adoption.sh](../examples/security-lab/labs/11-10-adoption.sh)
+runs, so do not paste them one by one.
 
 The section has its own script,
 `examples/security-lab/labs/11-10-adoption.sh`, and its own recording, steps

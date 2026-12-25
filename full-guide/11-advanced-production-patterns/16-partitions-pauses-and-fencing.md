@@ -284,6 +284,10 @@ a recorded history that contains those reads.
 
 ## Hands-on: the lab
 
+**Run it with its script.** The blocks below show what
+[labs/11-16.sh](../examples/security-lab/labs/11-16.sh) runs, so do not paste
+them one by one.
+
 The lab is one script, [`labs/11-16.sh`][lab-script], and its recorded output
 is [`evidence/11-16.txt`][lab-evidence]. Every output block below is copied
 from that transcript, line for line. A line that was left out is marked with

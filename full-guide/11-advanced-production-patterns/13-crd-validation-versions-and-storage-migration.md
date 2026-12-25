@@ -812,6 +812,10 @@ watch the server refuse them, check that the messages name the field, and see
 which changes an existing object survives. Steps 1 to 6 are the validation
 half. Steps 7 to 12 are the version and migration half.
 
+**Run it with its script.** The blocks below show what
+[labs/11-13.sh](../examples/security-lab/labs/11-13.sh) runs, so do not paste
+them one by one.
+
 ### Lab header
 
 - **Tier:** A, a kind cluster you own. The script stops unless the current

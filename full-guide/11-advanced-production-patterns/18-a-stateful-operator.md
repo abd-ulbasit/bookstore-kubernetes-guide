@@ -194,6 +194,10 @@ the quorum of four is three, and it stays 3 at five.
 
 ## Hands-on with the Bookstore
 
+**Run it with its script.** The blocks below show what
+[labs/11-18.sh](../examples/security-lab/labs/11-18.sh) runs, so do not paste
+them one by one.
+
 This part runs the etcd operator in two stages. Part A starts the operator
 against a real Kubernetes API server, with no cluster and no etcd. It checks
 the decisions the operator makes: which member to add, when a scale-down is
