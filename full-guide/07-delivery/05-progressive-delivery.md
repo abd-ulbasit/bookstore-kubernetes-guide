@@ -789,7 +789,7 @@ kubectl patch rollout catalog -n bookstore --type=json \
 
 kubectl wait --for=jsonpath='{.status.phase}'=Degraded rollout/catalog -n bookstore --timeout=600s
 kubectl get analysisrun -n bookstore                 # Failed
-kubectl get replicaset -n bookstore -l app=catalog   # canary scaled to 0
+kubectl get replicaset -n bookstore -l app=catalog   # canary goes to 0 in about 30 s
 ```
 
 The sequence: the canary takes 10% and pauses, then 25% and pauses. At
