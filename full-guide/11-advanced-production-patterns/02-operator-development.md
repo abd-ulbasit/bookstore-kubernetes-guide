@@ -1138,7 +1138,7 @@ ran the suite without a skip. Its verbose output ends like this. Run it in the
 same directory, after `make test` has put `setup-envtest` in `bin/`:
 
 ```sh
-KUBEBUILDER_ASSETS="$(bin/setup-envtest use 1.37.0 --bin-dir bin -p path)" \
+KUBEBUILDER_ASSETS="$(bin/setup-envtest use 1.37.0 --bin-dir "$PWD/bin" -p path)" \
   go test -count=1 -v ./internal/controller/ | grep -a -E '^(=== RUN|--- |PASS|FAIL|ok)'
 ```
 
