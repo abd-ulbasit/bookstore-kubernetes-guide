@@ -233,8 +233,8 @@ class StartingAgain(unittest.TestCase):
         self.assertRemoves("02.05", "ingress/bookstore", "rewrite-api-prefix", "p02-traefik2",
                            keeps=("helm uninstall traefik", "secret/bookstore-tls", *self.DATABASE, *self.DEPLOYMENTS))
 
-    def test_the_last_lab_goes_first(self):
-        order = [line.split()[0] for line in self.removed("02.01")]
+    def test_the_last_lab_goes_first(self):  # after metrics-server, see below
+        order = [line.split()[0] for line in self.removed("02.01") if "uninstall metrics-server" not in line]
         self.assertEqual(order, sorted(order, reverse=True))
 
     def test_a_lab_with_its_own_cluster_touches_no_other(self):
@@ -264,6 +264,18 @@ class AClusterOfAnotherSize(WithFolder):
         small, large = self.lab(LAB + "[steps]\nundo = kubectl delete pod one\n", "02.01"), self.lab(self.THREE)
         self.assertEqual(lab.to_remove(large, [large], [small, large]), [])
         self.assertEqual([other.id for other, _ in lab.to_remove(small, [small], [small, large])], ["02.01"])
+
+
+class MetricsServerGoesFirst(unittest.TestCase):
+    """06.01 leaves its API unanswered, and no namespace can be deleted until it is gone."""
+
+    def test_before_the_removals_of_later_labs(self):
+        everyone = [lab.load(chapter) for chapter in lab.lab_ids()]
+        for chapter in ("01.01", "06.06", "07.05", "08.05"):
+            with self.subTest(chapter=chapter):
+                target = lab.load(chapter)
+                work = lab.to_remove(target, [*lab.ancestors(target), target], everyone)
+                self.assertEqual(work[0][1].label, lab.METRICS_SERVER_GOES)
 
 
 class ClustersOfThreeNodes(unittest.TestCase):

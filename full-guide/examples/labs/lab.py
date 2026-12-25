@@ -43,6 +43,7 @@ GUIDE = HERE.parents[1]  # full-guide/, the directory every chapter works from
 KIND_CONFIG = "examples/security-lab/kind/cluster-restricted-default.yaml"  # chapter 00.07
 APP = "examples/bookstore/app"
 MANAGED = "app.kubernetes.io/managed-by=lab-check"
+METRICS_SERVER_GOES = "uninstall metrics-server metrics-server"  # the line of `clean` and `undo`
 OUTPUT_MARKER = "<!-- gate: output -->"
 VALUE = re.compile(r"\{([a-z][a-z0-9_]*)\}")  # a name from [values] in a check
 # The kind of object, not a name that holds the word, such as secret-lister.
@@ -586,11 +587,16 @@ def to_remove(lab: Lab, chain: list[Lab], everyone: list[Lab]) -> list[tuple[Lab
     Every lab on the cluster loses what only that lab needs (`clean`), also the
     ones before this one: the Ingress of 02.04 must not be there in 02.05. The
     labs before this one keep the rest, and all others lose that too (`undo`).
+
+    metrics-server goes before everything else, whichever lab says so: while
+    its API does not answer, as chapter 06.01 leaves it, no namespace can be
+    deleted, and the removal of another lab would wait for ever.
     """
     kept = {member.id for member in chain if member.id != lab.id}
-    return [(other, step) for other in reversed(everyone) if (other.cluster, other.nodes) == (lab.cluster, lab.nodes)
+    work = [(other, step) for other in reversed(everyone) if (other.cluster, other.nodes) == (lab.cluster, lab.nodes)
             for part in (("clean",) if other.id in kept else ("clean", "undo"))
             for step in compile_steps(other, other.steps.get(part, ""))]
+    return sorted(work, key=lambda item: item[1].label != METRICS_SERVER_GOES)  # a stable sort
 
 
 def remove(lab: Lab, step: Step, progress: Progress) -> None:
