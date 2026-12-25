@@ -101,9 +101,14 @@
   ],
   "self_test": [
    {
-    "questions": "7 and 8",
+    "questions": "7",
     "needs": [
-     "2e-ci-to-gcp-and-azure-a-github-actions-job-as-the-workload",
+     "2e-ci-to-gcp-and-azure-a-github-actions-job-as-the-workload"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
      "2f-claims-read-twice-a-runners-token-and-a-clusters-token"
     ]
    }
@@ -130,9 +135,14 @@
   ],
   "self_test": [
    {
-    "questions": "7 and 8",
+    "questions": "7",
     "needs": [
-     "4a-a-load-balancer-on-kind-what-cloud-provider-kind-adds-run",
+     "4a-a-load-balancer-on-kind-what-cloud-provider-kind-adds-run"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
      "how-it-works-under-the-hood"
     ]
    }
@@ -172,10 +182,20 @@
   ],
   "self_test": [
    {
-    "questions": "6, 7 and 8",
+    "questions": "6",
     "needs": [
-     "8-the-connection-budget-as-arithmetic-and-a-pooler-in-front",
-     "9-rotating-the-password-and-what-the-application-must-do",
+     "8-the-connection-budget-as-arithmetic-and-a-pooler-in-front"
+    ]
+   },
+   {
+    "questions": "7",
+    "needs": [
+     "9-rotating-the-password-and-what-the-application-must-do"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
      "11-tls-verify-full-the-ca-bundle-and-what-rotates"
     ]
    }
@@ -210,9 +230,14 @@
   ],
   "self_test": [
    {
-    "questions": "7 and 8",
+    "questions": "7",
     "needs": [
-     "5b-reading-a-focus-10-bill-with-duckdb-run-on-a-runner-no-cluster",
+     "5b-reading-a-focus-10-bill-with-duckdb-run-on-a-runner-no-cluster"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
      "5d-quotas-and-api-throttling-cited-not-run"
     ]
    }
@@ -255,10 +280,20 @@
   ],
   "self_test": [
    {
-    "questions": "4, 5, 6, 8 and 9",
+    "questions": "4 and 5",
     "needs": [
-     "part-5-secrets-out-of-state-moved-and-import-blocks-on-kind",
-     "permission-boundaries-as-delegation",
+     "part-5-secrets-out-of-state-moved-and-import-blocks-on-kind"
+    ]
+   },
+   {
+    "questions": "6",
+    "needs": [
+     "permission-boundaries-as-delegation"
+    ]
+   },
+   {
+    "questions": "8 and 9",
+    "needs": [
      "provider-security-services-on-eks-gke-and-aks"
     ]
    }
@@ -350,10 +385,20 @@
   ],
   "self_test": [
    {
-    "questions": "2, 7 and 8",
+    "questions": "2",
     "needs": [
-     "part-3-an-apply-against-an-emulator-emulation-not-aws",
-     "part-4-opentofu",
+     "part-3-an-apply-against-an-emulator-emulation-not-aws"
+    ]
+   },
+   {
+    "questions": "7",
+    "needs": [
+     "part-4-opentofu"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
      "part-5-the-same-bucket-and-role-in-aws-cdk-and-pulumi"
     ]
    }
@@ -509,13 +554,34 @@
   ],
   "self_test": [
    {
-    "questions": "1, 2, 6, 7 and 8",
+    "questions": "1",
+    "needs": [
+     "background-the-lab-relies-on"
+    ]
+   },
+   {
+    "questions": "2",
     "needs": [
      "an-approximation-on-kind-and-what-it-cannot-check",
-     "dataplane-v2-policy-logging-beside-hubble",
-     "backup-for-gke-against-velero",
-     "binary-authorization-against-kyverno",
      "background-the-lab-relies-on"
+    ]
+   },
+   {
+    "questions": "6",
+    "needs": [
+     "dataplane-v2-policy-logging-beside-hubble"
+    ]
+   },
+   {
+    "questions": "7",
+    "needs": [
+     "backup-for-gke-against-velero"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
+     "binary-authorization-against-kyverno"
     ]
    }
   ]

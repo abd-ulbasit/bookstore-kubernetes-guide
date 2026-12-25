@@ -136,10 +136,20 @@
   ],
   "self_test": [
    {
-    "questions": "7, 8 and 10",
+    "questions": "7",
     "needs": [
-     "4d-a-drain-does-not-use-up-the-budget",
-     "4f-maxfailedindexes-stops-the-job-early",
+     "4d-a-drain-does-not-use-up-the-budget"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
+     "4f-maxfailedindexes-stops-the-job-early"
+    ]
+   },
+   {
+    "questions": "10",
+    "needs": [
      "4g-a-success-policy-ends-the-job-early"
     ]
    }

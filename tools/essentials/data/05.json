@@ -78,9 +78,14 @@
   ],
   "self_test": [
    {
-    "questions": "5, 6 and 7",
+    "questions": "5",
     "needs": [
-     "migrating-a-namespace-to-restricted",
+     "migrating-a-namespace-to-restricted"
+    ]
+   },
+   {
+    "questions": "6 and 7",
+    "needs": [
      "a-cluster-wide-default-and-an-exemption"
     ]
    }
@@ -181,9 +186,14 @@
   ],
   "self_test": [
    {
-    "questions": "4 and 5",
+    "questions": "4",
     "needs": [
-     "apparmor-a-profile-no-node-here-can-load-and-what-the-node-does-instead",
+     "apparmor-a-profile-no-node-here-can-load-and-what-the-node-does-instead"
+    ]
+   },
+   {
+    "questions": "5",
+    "needs": [
      "gvisor-a-sandboxed-runtime-through-a-runtimeclass"
     ]
    }
@@ -257,11 +267,21 @@
   ],
   "self_test": [
    {
-    "questions": "5, 6, 7 and 8",
+    "questions": "5 and 6",
     "needs": [
-     "an-allow-list-of-registries",
-     "mutate-and-generate",
      "when-the-engine-is-down-break-glass"
+    ]
+   },
+   {
+    "questions": "7",
+    "needs": [
+     "an-allow-list-of-registries"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
+     "mutate-and-generate"
     ]
    }
   ],

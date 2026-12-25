@@ -52,10 +52,20 @@
   ],
   "self_test": [
    {
-    "questions": "5, 6 and 7",
+    "questions": "5",
     "needs": [
-     "what-a-dockerignore-keeps-out-of-the-image",
-     "a-deleted-file-is-still-in-the-image",
+     "a-deleted-file-is-still-in-the-image"
+    ]
+   },
+   {
+    "questions": "6",
+    "needs": [
+     "what-a-dockerignore-keeps-out-of-the-image"
+    ]
+   },
+   {
+    "questions": "7",
+    "needs": [
      "the-same-service-built-naively"
     ]
    }

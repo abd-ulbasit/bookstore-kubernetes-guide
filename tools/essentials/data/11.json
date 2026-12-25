@@ -159,10 +159,20 @@
   ],
   "self_test": [
    {
-    "questions": "7, 8, 9 and 10",
+    "questions": "7",
     "needs": [
-     "7-a-global-service-affinity-and-a-measured-failover",
-     "8-policy-across-the-mesh",
+     "8-policy-across-the-mesh"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
+     "7-a-global-service-affinity-and-a-measured-failover"
+    ]
+   },
+   {
+    "questions": "9 and 10",
+    "needs": [
      "10-cells-a-router-a-stopped-cell-and-a-moved-tenant"
     ]
    }
@@ -321,10 +331,21 @@
   ],
   "self_test": [
    {
-    "questions": "7, 8 and 9",
+    "questions": "7",
     "needs": [
      "lab-steps-7e-to-7h-two-good-revisions-a-bad-one-and-a-rollback",
-     "lab-steps-7i-and-7j-the-numbers-with-kubectl-and-jq",
+     "lab-steps-7i-and-7j-the-numbers-with-kubectl-and-jq"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
+     "lab-steps-7i-and-7j-the-numbers-with-kubectl-and-jq"
+    ]
+   },
+   {
+    "questions": "9",
+    "needs": [
      "lab-steps-7o-and-7p-two-policies-in-audit-and-the-ratio",
      "lab-step-7q-a-team-adopts"
     ]
@@ -406,10 +427,15 @@
   ],
   "self_test": [
    {
-    "questions": "3, 6 and 7",
+    "questions": "3",
     "needs": [
-     "part-4-acme-with-http-01-against-pebble",
      "part-5-a-signer-for-podcertificaterequest"
+    ]
+   },
+   {
+    "questions": "6 and 7",
+    "needs": [
+     "part-4-acme-with-http-01-against-pebble"
     ]
    }
   ],
@@ -609,9 +635,14 @@
   ],
   "self_test": [
    {
-    "questions": "2 and 5",
+    "questions": "2",
     "needs": [
-     "step-6-composition-revisions-one-rollout-one-request-held-back",
+     "step-6-composition-revisions-one-rollout-one-request-held-back"
+    ]
+   },
+   {
+    "questions": "5",
+    "needs": [
      "step-8-a-usage-refuses-a-delete"
     ]
    }
@@ -766,10 +797,15 @@
   ],
   "self_test": [
    {
-    "questions": "5 and 6",
+    "questions": "5",
     "needs": [
-     "what-did-not-work-the-first-time",
      "step-12-deliberate-the-poddisruptionbudget-a-drain-and-a-direct-delete"
+    ]
+   },
+   {
+    "questions": "6",
+    "needs": [
+     "what-did-not-work-the-first-time"
     ]
    }
   ],

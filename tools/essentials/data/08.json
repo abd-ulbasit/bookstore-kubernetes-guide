@@ -45,10 +45,15 @@
   ],
   "self_test": [
    {
-    "questions": "7 and 8",
+    "questions": "7",
     "needs": [
-     "dr-tiers-what-each-one-buys",
      "7-a-zone-evacuation-on-kind"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
+     "dr-tiers-what-each-one-buys"
     ]
    }
   ]
@@ -90,10 +95,15 @@
   ],
   "self_test": [
    {
-    "questions": "7 and 9",
+    "questions": "7",
     "needs": [
      "the-rbac-and-the-daemonset",
-     "two-deliberate-checks-what-the-namespace-has-to-allow",
+     "two-deliberate-checks-what-the-namespace-has-to-allow"
+    ]
+   },
+   {
+    "questions": "9",
+    "needs": [
      "reading-what-npd-raises"
     ]
    }
@@ -164,10 +174,16 @@
   ],
   "self_test": [
    {
-    "questions": "7 and 8",
+    "questions": "7",
     "needs": [
      "11-a-finalizer-whose-controller-is-gone",
      "12-an-unavailable-apiservice-holds-namespace-deletion"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
+     "11-a-finalizer-whose-controller-is-gone"
     ]
    }
   ]
@@ -262,9 +278,14 @@
   ],
   "self_test": [
    {
-    "questions": "10 and 11",
+    "questions": "10",
     "needs": [
-     "steps-13b-to-13k-synchronous-against-asynchronous-replication-measured",
+     "steps-13b-to-13k-synchronous-against-asynchronous-replication-measured"
+    ]
+   },
+   {
+    "questions": "11",
+    "needs": [
      "steps-16c-to-16i-a-wrong-key-in-the-backup-secret"
     ]
    }
@@ -319,11 +340,21 @@
   ],
   "self_test": [
    {
-    "questions": "4, 6 and 7",
+    "questions": "4",
     "needs": [
-     "part-a-a-cloud-api-offline",
-     "step-24-deliberate-a-label-without-a-role",
      "part-b-server-side-apply-from-python"
+    ]
+   },
+   {
+    "questions": "6",
+    "needs": [
+     "part-a-a-cloud-api-offline"
+    ]
+   },
+   {
+    "questions": "7",
+    "needs": [
+     "step-24-deliberate-a-label-without-a-role"
     ]
    }
   ],

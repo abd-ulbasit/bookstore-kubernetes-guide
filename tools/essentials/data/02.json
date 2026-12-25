@@ -136,9 +136,14 @@
   ],
   "self_test": [
    {
-    "questions": "6, 7 and 8",
+    "questions": "6 and 7",
     "needs": [
-     "6a-to-6h-cluster-scoped-policy-above-and-below-the-namespace",
+     "6a-to-6h-cluster-scoped-policy-above-and-below-the-namespace"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
      "cluster-policy-above-and-below-the-namespace"
     ]
    }
@@ -198,10 +203,20 @@
   ],
   "self_test": [
    {
-    "questions": "4, 7 and 8",
+    "questions": "4",
     "needs": [
-     "reading-the-table-not-filling-it",
-     "steps-18-23-and-24-what-the-host-keeps-after-cilium-is-gone",
+     "reading-the-table-not-filling-it"
+    ]
+   },
+   {
+    "questions": "7",
+    "needs": [
+     "steps-18-23-and-24-what-the-host-keeps-after-cilium-is-gone"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
      "the-ipvs-timeline-reconciled"
     ]
    }
@@ -261,9 +276,14 @@
   ],
   "self_test": [
    {
-    "questions": "6 and 10",
+    "questions": "6",
     "needs": [
-     "step-8-maxconnectionage-and-goaway",
+     "step-8-maxconnectionage-and-goaway"
+    ]
+   },
+   {
+    "questions": "10",
+    "needs": [
      "part-c-second-half-jitter-deadlines-and-amplification-steps-20a-to-20h"
     ]
    }

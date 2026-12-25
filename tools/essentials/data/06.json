@@ -36,10 +36,16 @@
   ],
   "self_test": [
    {
-    "questions": "8 and 9",
+    "questions": "8",
     "needs": [
      "8-measure-what-you-send-series-samples-per-second-bytes-wal",
-     "9-price-the-same-numbers-in-four-billing-units",
+     "9-price-the-same-numbers-in-four-billing-units"
+    ]
+   },
+   {
+    "questions": "9",
+    "needs": [
+     "8-measure-what-you-send-series-samples-per-second-bytes-wal",
      "11-deliberate-the-receivers-password-changes-under-you"
     ]
    }
@@ -159,12 +165,27 @@
   ],
   "self_test": [
    {
-    "questions": "9, 10, 11 and 12",
+    "questions": "9",
     "needs": [
      "collector-split",
-     "collector-traceid",
-     "collector-outage",
-     "timing-curl",
+     "collector-traceid"
+    ]
+   },
+   {
+    "questions": "10",
+    "needs": [
+     "collector-outage"
+    ]
+   },
+   {
+    "questions": "11",
+    "needs": [
+     "timing-curl"
+    ]
+   },
+   {
+    "questions": "12",
+    "needs": [
      "timing-reuse"
     ]
    }
@@ -203,9 +224,14 @@
   ],
   "self_test": [
    {
-    "questions": "8 and 9",
+    "questions": "8",
     "needs": [
-     "5-serve-a-prometheus-query-to-the-hpa",
+     "5-serve-a-prometheus-query-to-the-hpa"
+    ]
+   },
+   {
+    "questions": "9",
+    "needs": [
      "6-kedas-prometheus-scaler"
     ]
    }
@@ -244,9 +270,14 @@
   ],
   "self_test": [
    {
-    "questions": "7 and 8",
+    "questions": "7",
     "needs": [
-     "10-404-502-503-and-504-which-layer-answered",
+     "10-404-502-503-and-504-which-layer-answered"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
      "11-rolling-out-when-there-is-no-spare-accelerator"
     ]
    }
@@ -301,10 +332,20 @@
   ],
   "self_test": [
    {
-    "questions": "7, 8, 9, 10, 11 and 12",
+    "questions": "7 and 8",
     "needs": [
-     "reserve-it",
-     "7-load-the-knee-and-the-headroom-arithmetic",
+     "reserve-it"
+    ]
+   },
+   {
+    "questions": "9, 11 and 12",
+    "needs": [
+     "7-load-the-knee-and-the-headroom-arithmetic"
+    ]
+   },
+   {
+    "questions": "10",
+    "needs": [
      "8-alert-before-a-volume-fills"
     ]
    }
@@ -347,10 +388,15 @@
   ],
   "self_test": [
    {
-    "questions": "3, 4 and 5",
+    "questions": "3 and 4",
     "needs": [
-     "openslo-and-what-sloth-reads-of-it",
      "part-4-the-burn-rate-pipeline-on-a-kind-cluster"
+    ]
+   },
+   {
+    "questions": "5",
+    "needs": [
+     "openslo-and-what-sloth-reads-of-it"
     ]
    }
   ],

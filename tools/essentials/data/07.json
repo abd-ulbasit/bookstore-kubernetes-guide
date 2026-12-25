@@ -68,11 +68,21 @@
   ],
   "self_test": [
    {
-    "questions": "10, 11 and 12",
+    "questions": "10",
     "needs": [
-     "1f-mirror-the-chart-and-pin-everything-by-digest",
-     "7b-chart-tests-a-pass-and-a-fail",
+     "1f-mirror-the-chart-and-pin-everything-by-digest"
+    ]
+   },
+   {
+    "questions": "11",
+    "needs": [
      "7e-what-breaks-and-what-does-not"
+    ]
+   },
+   {
+    "questions": "12",
+    "needs": [
+     "7b-chart-tests-a-pass-and-a-fail"
     ]
    }
   ],
@@ -208,9 +218,14 @@
   ],
   "self_test": [
    {
-    "questions": "2 and 6",
+    "questions": "2",
     "needs": [
-     "2b-prove-the-gates-promql-offline-no-cluster",
+     "2b-prove-the-gates-promql-offline-no-cluster"
+    ]
+   },
+   {
+    "questions": "6",
+    "needs": [
      "5-moving-a-service-that-is-not-on-kubernetes-yet"
     ]
    }
@@ -290,10 +305,15 @@
   ],
   "self_test": [
    {
-    "questions": "4 and 6",
+    "questions": "4",
     "needs": [
-     "part-a-step-12-deliberate-a-git-server-the-allow-list-does-not-name",
      "how-it-works-under-the-hood"
+    ]
+   },
+   {
+    "questions": "6",
+    "needs": [
+     "part-a-step-12-deliberate-a-git-server-the-allow-list-does-not-name"
     ]
    }
   ],
@@ -348,9 +368,14 @@
   ],
   "self_test": [
    {
-    "questions": "3 and 5",
+    "questions": "3",
     "needs": [
-     "buildah",
+     "buildah"
+    ]
+   },
+   {
+    "questions": "5",
+    "needs": [
      "multi-arch-qemu-against-native"
     ]
    }

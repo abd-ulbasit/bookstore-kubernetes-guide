@@ -142,11 +142,21 @@
   ],
   "self_test": [
    {
-    "questions": "5, 6 and 8",
+    "questions": "5",
     "needs": [
-     "12-pending-claims-no-class-wrong-topology-no-consumer",
-     "16-the-volume-fills-up",
      "17-the-node-is-lost"
+    ]
+   },
+   {
+    "questions": "6",
+    "needs": [
+     "16-the-volume-fills-up"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
+     "12-pending-claims-no-class-wrong-topology-no-consumer"
     ]
    }
   ],

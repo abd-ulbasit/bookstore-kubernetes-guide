@@ -111,12 +111,27 @@
   ],
   "self_test": [
    {
-    "questions": "5, 6, 8 and 9",
+    "questions": "5",
     "needs": [
-     "the-go-runtime-under-a-cpu-limit-steps-5c-and-5d",
-     "who-may-read-the-kubelets-endpoints-step-6d",
      "memory-qos-on-137-the-gate-is-on-nothing-is-written-steps-7-and-7b",
-     "opting-in-throttling-factor-and-tiered-reservation-step-7c",
+     "opting-in-throttling-factor-and-tiered-reservation-step-7c"
+    ]
+   },
+   {
+    "questions": "6",
+    "needs": [
+     "who-may-read-the-kubelets-endpoints-step-6d"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
+     "the-go-runtime-under-a-cpu-limit-steps-5c-and-5d"
+    ]
+   },
+   {
+    "questions": "9",
+    "needs": [
      "gomemlimit-against-the-memory-limit-step-7e"
     ]
    }
@@ -184,13 +199,34 @@
   ],
   "self_test": [
    {
-    "questions": "3, 6, 7, 8, 9 and 10",
+    "questions": "3",
     "needs": [
-     "exec-format-error-the-wrong-architecture-step-13",
-     "exhaustion-inside-the-pod-boundary-steps-20b-to-20g",
+     "exec-format-error-the-wrong-architecture-step-13"
+    ]
+   },
+   {
+    "questions": "6",
+    "needs": [
      "a-pull-through-mirror-and-hoststoml-step-22",
-     "the-mirror-stops-step-23",
+     "the-mirror-stops-step-23"
+    ]
+   },
+   {
+    "questions": "7",
+    "needs": [
+     "the-mirror-stops-step-23"
+    ]
+   },
+   {
+    "questions": "8",
+    "needs": [
      "serial-and-parallel-image-pulls-steps-24-to-24c"
+    ]
+   },
+   {
+    "questions": "9 and 10",
+    "needs": [
+     "exhaustion-inside-the-pod-boundary-steps-20b-to-20g"
     ]
    }
   ],
@@ -246,9 +282,14 @@
   ],
   "self_test": [
    {
-    "questions": "5, 6 and 7",
+    "questions": "5 and 6",
     "needs": [
-     "kured-a-sentinel-a-lock-a-drain-and-a-reboot",
+     "kured-a-sentinel-a-lock-a-drain-and-a-reboot"
+    ]
+   },
+   {
+    "questions": "7",
+    "needs": [
      "part-5-graceful-shutdown-settings-on-a-kind-node"
     ]
    }
@@ -292,10 +333,20 @@
   ],
   "self_test": [
    {
-    "questions": "3, 5 and 7",
+    "questions": "3",
     "needs": [
-     "nodelogquery-and-why-it-does-not-help-when-the-api-is-down",
-     "fault-3-etcd-out-of-space",
+     "fault-3-etcd-out-of-space"
+    ]
+   },
+   {
+    "questions": "5",
+    "needs": [
+     "nodelogquery-and-why-it-does-not-help-when-the-api-is-down"
+    ]
+   },
+   {
+    "questions": "7",
+    "needs": [
      "fault-4-a-client-certificate-that-expires"
     ]
    }
@@ -375,11 +426,21 @@
   ],
   "self_test": [
    {
-    "questions": "6, 9 and 10",
+    "questions": "6",
     "needs": [
-     "6c-where-etcd-sits-and-what-etcd-measures-here",
-     "6f-deliberate-failure-a-test-with-no-fdatasync",
      "14-deliberate-failure-another-node-name"
+    ]
+   },
+   {
+    "questions": "9",
+    "needs": [
+     "6f-deliberate-failure-a-test-with-no-fdatasync"
+    ]
+   },
+   {
+    "questions": "10",
+    "needs": [
+     "6c-where-etcd-sits-and-what-etcd-measures-here"
     ]
    }
   ],
@@ -438,11 +499,21 @@
   ],
   "self_test": [
    {
-    "questions": "1, 2 and 6",
+    "questions": "1",
     "needs": [
-     "step-12-renew-by-hand-and-what-the-running-components-present",
-     "step-19-which-certificates-the-upgrade-renewed",
      "step-25-what-upload-certs-leaves-in-the-cluster"
+    ]
+   },
+   {
+    "questions": "2",
+    "needs": [
+     "step-12-renew-by-hand-and-what-the-running-components-present"
+    ]
+   },
+   {
+    "questions": "6",
+    "needs": [
+     "step-19-which-certificates-the-upgrade-renewed"
     ]
    }
   ],
@@ -489,10 +560,15 @@
   ],
   "self_test": [
    {
-    "questions": "2, 3 and 8",
+    "questions": "2",
     "needs": [
-     "steps-14-and-15-cluster-autoscaler-run-in-the-management-cluster",
      "step-19-clusterctl-move-to-a-directory"
+    ]
+   },
+   {
+    "questions": "3 and 8",
+    "needs": [
+     "steps-14-and-15-cluster-autoscaler-run-in-the-management-cluster"
     ]
    }
   ]
