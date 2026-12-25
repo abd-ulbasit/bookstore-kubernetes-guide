@@ -865,6 +865,7 @@ helm upgrade --install kyverno kyverno/kyverno --version 3.9.2 --namespace kyver
   --set features.validatingAdmissionPolicyReports.enabled=false \
   --set-string 'admissionController.dnsConfig.options[0].name=ndots' \
   --set-string 'admissionController.dnsConfig.options[0].value=1'
+kubectl -n kyverno wait --for=condition=Available deploy --all --timeout=10m
 kubectl -n kyverno get deploy
 ```
 
@@ -989,6 +990,9 @@ spec:
       emptyDir: {}
 ```
 
+Save it as `escape-node.yaml`. `escape-conflict.yaml` is a copy of it with the
+line `allowPrivilegeEscalation: false` added under `privileged: true`.
+
 The API server checks the pair before admission runs. The shared run used
 busybox for the image, because a server dry run does not pull it. The recorded
 run used a namespace with no Pod Security label, because its cluster had no
@@ -1005,7 +1009,7 @@ kubectl label namespace kyverno-demo \
   pod-security.kubernetes.io/audit=privileged \
   pod-security.kubernetes.io/warn=privileged
 kubectl apply --dry-run=server -f escape-conflict.yaml; echo "server dry-run exit=$?"
-kubectl apply --dry-run=server -f escape-node-dryrun.yaml; echo "server dry-run exit=$?"
+kubectl apply --dry-run=server -f escape-node.yaml; echo "server dry-run exit=$?"
 ```
 
 <!-- gate: output -->
@@ -1059,6 +1063,8 @@ spec:
                   =(privileged): false
 ```
 
+Save it as `policy-disallow-privileged.yaml`.
+
 The `=(...)` anchors make a field optional: a container with no
 `securityContext` passes, and one that sets `privileged` must set it to
 `false`. The rule sets `failureAction: Audit` under `validate`, so the policy
@@ -1110,7 +1116,9 @@ Switch the same policy to Enforce, and send the same kind of Pod again. Use a
 new name:
 
 ```sh
+sed 's/name: escape-node$/name: escape-node-2/' escape-node.yaml > escape-node-2.yaml
 kubectl patch clusterpolicy disallow-privileged --type json -p '[{"op":"replace","path":"/spec/rules/0/validate/failureAction","value":"Enforce"}]'
+sleep 10   # the webhook takes a moment to start refusing
 kubectl apply -f escape-node-2.yaml; echo "apply exit=$?"
 ```
 
@@ -1136,6 +1144,13 @@ rule that refuses everything proves nothing, so the lab also sent a Pod with
 `allowPrivilegeEscalation: false` in place of `privileged: true`. The same
 engine admitted it, and the namespace holds the Audit Pod and the compliant
 one, and not the refused one:
+
+```sh
+sed -e 's/name: escape-node$/name: compliant/' -e '/^# INSECURE ON PURPOSE/d' \
+  -e 's/privileged: true/allowPrivilegeEscalation: false/' escape-node.yaml > compliant.yaml
+kubectl apply -f compliant.yaml
+kubectl -n kyverno-demo get pods -o name
+```
 
 <!-- gate: output -->
 
@@ -1169,7 +1184,11 @@ pulled `kyverno-3.9.2.tgz` and checked its SHA-256 digest against
 `f6fe7184544d5e2ee33a77808c09e67aa603ce6560cc197038fde31d727c861e`, which is
 the digest the chart repository's `index.yaml` publishes for that version.
 Checking it means the bytes that install are the bytes the repository
-published:
+published.
+
+If the Kyverno of the sections above is still installed, the namespace and its
+label are there already: skip the last two lines of this block, and write
+`helm upgrade` for `helm install` in the next one.
 
 ```sh
 helm repo add kyverno https://kyverno.github.io/kyverno/ --force-update
@@ -1206,6 +1225,7 @@ helm install kyverno kyverno-3.9.2.tgz --namespace kyverno \
   --set features.validatingAdmissionPolicyReports.enabled=false \
   --set-string 'admissionController.dnsConfig.options[0].name=ndots' \
   --set-string 'admissionController.dnsConfig.options[0].value=1' | head -n 4
+kubectl -n kyverno wait --for=condition=Available deploy --all --timeout=10m
 kubectl -n kyverno get deploy
 ```
 
@@ -1260,7 +1280,9 @@ kubectl -n policy create serviceaccount app
 The lab printed the policy file before it applied it. The block below is that
 printout, so it keeps the lab's names: `p05-07-policy` is `policy` and
 `p05-07-allowed-registries` is `allowed-registries` in this chapter's
-commands. Write the chapter's names when you apply it.
+commands. Save it as `policy-allowed-registries.yaml`, with those two names
+changed to the chapter's. If the first apply answers `connection refused`, the
+webhook is not up yet: run it again.
 
 ```sh
 cat policy-allowed-registries.yaml
@@ -1367,6 +1389,8 @@ spec:
       emptyDir: {}
 ```
 
+Save it under that name.
+
 `refused.yaml` is the same Pod with four changes. Its name is `refused`, its
 user and group are 65534, its image is
 `busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662`
@@ -1374,7 +1398,7 @@ user and group are 65534, its image is
 line `command: ["/bin/sleep", "3600"]`, because busybox needs a command to
 stay up. Neither Pod is marked insecure on purpose. Each meets the baseline,
 and the only thing wrong with the refused one is its registry, which is the
-point of the test. Pod Security admits it, so only the allow-list can refuse
+point of the test. Save the changed copy as `refused.yaml`. Pod Security admits it, so only the allow-list can refuse
 it.
 
 Apply the policy, and wait for it to become ready. The first line of the output
@@ -1490,6 +1514,8 @@ spec:
       message: "BK-LAB-002: images must come from registry.k8s.io or ghcr.io/abd-ulbasit"
 ```
 
+Save it as `vpol-allowed-registries.yaml`.
+
 `validationActions: [Deny]` refuses, as `Enforce` did. `matchConstraints` takes
 the place of `match`: a namespace selector on the `kubernetes.io/metadata.name`
 label, and a rule for the operations `CREATE` and `UPDATE`, so there is no
@@ -1527,6 +1553,7 @@ deliberate refusal again:
 ```sh
 kubectl apply -f refused.yaml; echo "apply exit=$?"
 kubectl apply -f allowed.yaml
+sed 's/name: allowed$/name: allowed-cel/' allowed.yaml > allowed-cel.yaml
 kubectl apply -f allowed-cel.yaml
 ```
 
@@ -1607,6 +1634,8 @@ spec:
               +(data-classification): internal
 ```
 
+Save it as `policy-default-label.yaml`.
+
 The rule matches Pods in `policy` only. Apply the policy and wait for it:
 
 ```sh
@@ -1630,6 +1659,9 @@ the `allowed.yaml` Pod above with another name, `plain` and `explicit`, and
 then applied both Pods and listed them with the label as a column:
 
 ```sh
+sed 's/name: allowed$/name: plain/' allowed.yaml > plain.yaml
+sed 's/name: allowed$/name: explicit/' allowed.yaml |
+  awk '{print} /^  name: explicit$/ {print "  labels:\n    data-classification: public"}' > explicit.yaml
 grep -c data-classification plain.yaml explicit.yaml
 kubectl apply -f plain.yaml
 kubectl apply -f explicit.yaml
@@ -1696,7 +1728,8 @@ lab ran the deletion of the object, which the output below shows, and did not
 run an edit.
 
 The lab printed this file too, so the block keeps the lab's names again:
-`p05-07-default-deny` is `default-deny` in the commands.
+`p05-07-default-deny` is `default-deny` in the commands. Save it as
+`policy-default-deny.yaml` with that name.
 
 ```sh
 cat policy-default-deny.yaml
@@ -1760,8 +1793,11 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
 ```
 
+Save it as `generated-ns.yaml`.
+
 ```sh
 kubectl apply -f generated-ns.yaml
+until kubectl -n generated get networkpolicy default-deny >/dev/null 2>&1; do sleep 2; done
 kubectl -n generated get networkpolicy default-deny -o jsonpath='{.metadata.name} podSelector={.spec.podSelector} policyTypes={.spec.policyTypes} managed-by={.metadata.labels.app\.kubernetes\.io/managed-by}{"\n"}'
 ```
 
@@ -1794,6 +1830,7 @@ which the script prints after it compares the UID before and after. It is not
 
 ```sh
 kubectl -n generated delete networkpolicy default-deny
+until kubectl -n generated get networkpolicy default-deny >/dev/null 2>&1; do sleep 2; done
 kubectl -n generated get networkpolicy
 ```
 
@@ -1830,7 +1867,7 @@ production overlay pins. Read the digest from the rendered overlay, and check
 the signature from your workstation first, with the identity from 07.03:
 
 ```sh
-kubectl kustomize full-guide/examples/bookstore/kustomize/overlays/prod | grep -o 'ghcr.io/abd-ulbasit/bookstore-catalog@sha256:[0-9a-f]*' | sort -u
+kubectl kustomize examples/bookstore/kustomize/overlays/prod | grep -o 'ghcr.io/abd-ulbasit/bookstore-catalog@sha256:[0-9a-f]*' | sort -u
 IMAGE=ghcr.io/abd-ulbasit/bookstore-catalog@sha256:eaa26ada0a2e1575026a5e71e74572ed0bfdde80f50012e91a7be28f0de16ced
 ID=https://github.com/abd-ulbasit/bookstore-kubernetes-guide/.github/workflows/bookstore-pipeline.yml@refs/heads/main
 DOCKER_CONFIG=$(mktemp -d) cosign verify --certificate-identity "$ID" --certificate-oidc-issuer https://token.actions.githubusercontent.com "$IMAGE" >/dev/null 2>verify.err; echo "cosign verify exit=$?"; grep -E '^(Verification for|  - )' verify.err
@@ -1885,6 +1922,8 @@ spec:
                     rekor:
                       url: https://rekor.sigstore.dev
 ```
+
+Save it as `policy-verify-signed.yaml`.
 
 `required: true` turns an image with no matching signature into a refusal,
 rather than a pass with a warning. `verifyDigest: true` makes Kyverno check that
@@ -1954,6 +1993,8 @@ spec:
     - name: tmp
       emptyDir: {}
 ```
+
+Save it as `catalog-signed.yaml`.
 
 ```sh
 kubectl create namespace signed
@@ -2033,6 +2074,8 @@ spec:
       emptyDir: {}
 ```
 
+Save it as `unsigned.yaml`.
+
 ```sh
 kubectl apply -f unsigned.yaml; echo "apply exit=$?"
 kubectl -n signed get pods -o name
@@ -2109,6 +2152,15 @@ dry-run and then in deny. Dry-run denies nothing at admission, and it reports
 objects that already exist, which Kyverno's Audit mode did for the privileged
 Pod. The lab keeps that Pod, so Gatekeeper finds it.
 
+By hand, leave Kyverno installed, because the break-glass section below needs
+it, and delete the two of its policies that would get in the way here. One
+refuses the privileged Pod before Gatekeeper is asked, and the other puts a
+default-deny NetworkPolicy into Gatekeeper's new namespace:
+
+```sh
+kubectl delete clusterpolicy disallow-privileged default-deny --ignore-not-found
+```
+
 The install follows the same pattern as Kyverno's: a restricted label first,
 then a pinned chart, with one replica so the lab stays small:
 
@@ -2118,6 +2170,7 @@ helm show chart gatekeeper/gatekeeper --version 3.23.1 | grep -E '^(name|version
 kubectl create namespace gatekeeper-system
 kubectl label namespace gatekeeper-system pod-security.kubernetes.io/enforce=restricted
 helm upgrade --install gatekeeper gatekeeper/gatekeeper --version 3.23.1 --namespace gatekeeper-system --set replicas=1
+kubectl -n gatekeeper-system wait --for=condition=Available deploy --all --timeout=10m
 kubectl -n gatekeeper-system get deploy
 ```
 
@@ -2171,6 +2224,9 @@ spec:
         }
 ```
 
+Save it as `gatekeeper-template.yaml`, and the constraint below as
+`gatekeeper-constraint.yaml`:
+
 ```yaml
 apiVersion: constraints.gatekeeper.sh/v1beta1
 kind: NoPrivileged
@@ -2197,8 +2253,11 @@ status, and then sends the same Pod that Kyverno refused, still in dry-run:
 
 ```sh
 kubectl apply -f gatekeeper-template.yaml
+until kubectl get crd noprivileged.constraints.gatekeeper.sh >/dev/null 2>&1; do sleep 2; done
 kubectl wait --for=condition=Established crd/noprivileged.constraints.gatekeeper.sh --timeout=120s
 kubectl apply -f gatekeeper-constraint.yaml
+# The audit runs about once a minute. Wait until it has counted the Pod.
+until kubectl get noprivileged no-privileged -o jsonpath='{.status.totalViolations}' | grep -q '[1-9]'; do sleep 10; done
 kubectl get noprivileged no-privileged -o jsonpath='{.spec.enforcementAction}{" "}{.status.totalViolations}{"\n"}'
 kubectl get noprivileged no-privileged -o jsonpath='{.status.violations[0].message}{"\n"}'
 kubectl apply -f escape-node-2.yaml
@@ -2221,6 +2280,7 @@ which is the manifest Kyverno refused in the Enforce section:
 
 ```sh
 kubectl patch noprivileged no-privileged --type merge -p '{"spec":{"enforcementAction":"deny"}}'
+sleep 10   # the webhook takes a moment to start refusing
 kubectl apply -f escape-node-2.yaml; echo "apply exit=$?"
 ```
 
@@ -2378,6 +2438,8 @@ Gatekeeper, as above, and not for Kyverno.
 
 Run the block below after [break-glass](#when-the-engine-is-down-break-glass),
 the next section: its steps need this Kyverno and the `policy` namespace.
+Until you run it, the counts of the Gatekeeper block that name Kyverno are not
+zero.
 
 The same order was run again later on a clean runner, as step 17h of the third
 recording, with the background controller on and the policies of the steps
@@ -2545,6 +2607,7 @@ The lab then sent three writes. The first is a create of the compliant Pod
 `allowed-down`, which is `allowed.yaml` under another name:
 
 ```sh
+sed 's/name: allowed$/name: allowed-down/' allowed.yaml > allowed-down.yaml
 kubectl apply -f allowed-down.yaml; echo "apply exit=$?"
 ```
 
@@ -2566,6 +2629,8 @@ metadata:
   labels:
     pod-security.kubernetes.io/enforce: restricted
 ```
+
+Save it as `down-ns.yaml`.
 
 ```sh
 kubectl apply -f down-ns.yaml; echo "apply exit=$?"
@@ -2869,7 +2934,7 @@ The rules have unit tests. Each test changes one field of a good input and
 checks that the matching rule, and only that one, fires:
 
 ```sh
-opa test full-guide/examples/bookstore/policy -v | tail -n 1
+opa test examples/bookstore/policy -v | tail -n 1
 ```
 
 <!-- gate: output -->
@@ -2883,9 +2948,9 @@ overlay of the Bookstore, which is what the cluster would receive, and it
 checks the Terraform plan of the namespaces, read as JSON:
 
 ```sh
-kubectl kustomize full-guide/examples/bookstore/kustomize/overlays/prod > prod-overlay.yaml
-conftest test --policy full-guide/examples/bookstore/policy --all-namespaces prod-overlay.yaml
-conftest test --policy full-guide/examples/bookstore/policy --all-namespaces full-guide/examples/bookstore/policy/terraform/plan.json
+kubectl kustomize examples/bookstore/kustomize/overlays/prod > prod-overlay.yaml
+conftest test --policy examples/bookstore/policy --all-namespaces prod-overlay.yaml
+conftest test --policy examples/bookstore/policy --all-namespaces examples/bookstore/policy/terraform/plan.json
 ```
 
 <!-- gate: output -->
@@ -2901,8 +2966,8 @@ plants a failure: it sets the namespace's enforce label to `privileged` in a
 copy of the plan and runs Conftest on that.
 
 ```sh
-jq '(.resource_changes[0].change.after.metadata[0].labels["pod-security.kubernetes.io/enforce"]) = "privileged"' full-guide/examples/bookstore/policy/terraform/plan.json > planted-plan.json
-conftest test --policy full-guide/examples/bookstore/policy --all-namespaces planted-plan.json; echo "planted plan exit=$?"
+jq '(.resource_changes[0].change.after.metadata[0].labels["pod-security.kubernetes.io/enforce"]) = "privileged"' examples/bookstore/policy/terraform/plan.json > planted-plan.json
+conftest test --policy examples/bookstore/policy --all-namespaces planted-plan.json; echo "planted plan exit=$?"
 ```
 
 <!-- gate: output -->
