@@ -139,6 +139,11 @@ The section [The broker login](#the-broker-login) came from two later runs of
 its commands, in another lab namespace, `p00-shared-raw`, kept in the same
 transcript under its own heading.
 
+**Start here directly.** From the repository root, `make lab-start CH=03.02`
+brings a local kind cluster to step 1
+([how it works](../examples/labs/README.md)), with the broker, orders and
+`db-credentials` as the earlier chapters leave them.
+
 ### 1. Three ServiceAccounts with no token
 
 Each reader in this chapter is a ServiceAccount, and none of them calls the API
@@ -425,6 +430,7 @@ two orders, then read the worker's log. The `cut` leaves out the timestamp:
 
 ```sh
 kubectl port-forward -n bookstore svc/orders 18080:80 &
+sleep 2   # the forward needs a moment before it listens
 curl -s -X POST localhost:18080/orders -d '{"book_id":3,"qty":1}'
 curl -s -X POST localhost:18080/orders -d '{"book_id":4,"qty":2}'
 kill %1
@@ -915,6 +921,10 @@ page printed the base64 of the demo password in a shell comment, at commit
 entry stays until no ref holds that commit.
 
 ### 10. Clean up
+
+**Check your work.** From the repository root, `make lab-check CH=03.02` tells
+you which points of this lab are done and which are not yet. Run it before the
+commands below, which delete what it reads.
 
 Keep `db-credentials`: the database and the rest of Part 03 use it. Delete what
 this chapter added:
