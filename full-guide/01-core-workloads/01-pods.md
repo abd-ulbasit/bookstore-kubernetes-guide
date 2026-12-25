@@ -352,6 +352,10 @@ are relative to it. Have a cluster from
 [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md)
 (`kind create cluster --name bookstore`) and the catalog image loaded.
 
+**Start here directly.** From the repository root, `make lab-start CH=01.01`
+brings a local kind cluster to step 1
+([how it works](../examples/labs/README.md)).
+
 We continue the manifest from
 [Part 00 ch.06](../00-foundations/06-declarative-api-model.md)
 ([`raw-manifests/01-catalog-pod.yaml`](../examples/bookstore/raw-manifests/01-catalog-pod.yaml)),
@@ -848,6 +852,9 @@ kubectl apply -f examples/bookstore/raw-manifests/02-catalog-pod-sidecar.yaml &&
 pod/catalog created
 pod/catalog condition met
 ```
+
+**Check your work.** From the repository root, `make lab-check CH=01.01` tells
+you which points of this lab are done and which are not yet.
 
 > **Manifest lineage.** `01-catalog-pod.yaml` (bare Pod, Part 00) is the
 > teaching seed and is **kept**; it carries the same baseline as every

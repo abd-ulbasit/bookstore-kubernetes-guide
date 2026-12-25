@@ -145,6 +145,10 @@ are relative to it. This chapter needs what 01.01 to 01.05 left running: the
 [01.04](04-replicasets-and-deployments.md); and the Postgres StatefulSet from
 [01.05](05-statefulsets.md).
 
+**Start here directly.** From the repository root, `make lab-start CH=01.07`
+brings a local kind cluster to step 1
+([how it works](../examples/labs/README.md)).
+
 Steps 1 to 4 need that setup. The failure-rule steps, 4a to 4k, do not. They
 are scripted in `examples/security-lab/labs/01-07-failure.sh`, and they need
 only a one-node kind cluster such as the one
@@ -593,6 +597,11 @@ pruning orders older than 90 days...
 DELETE 0
 cleanup complete
 ```
+
+**Check your work.** From the repository root, `make lab-check CH=01.07` tells
+you which points of this lab are done and which are not yet. Run it within
+10 minutes of step 2, before the TTL removes the Jobs. It does not cover
+steps 4a to 4k.
 
 ### 4. The TTL removes the finished Job
 

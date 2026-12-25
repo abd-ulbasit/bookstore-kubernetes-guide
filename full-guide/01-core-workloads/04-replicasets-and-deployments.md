@@ -119,9 +119,19 @@ flowchart TD
 **Assumed working directory: the guide repo root (`full-guide/`).** Work in
 the `bookstore` namespace from
 [01.01 step 1](01-pods.md#restricted-namespace), where `catalog-sa` exists.
-Load the images into the cluster first: `kind load docker-image
-bookstore/catalog:dev --name bookstore`, and the same for
-`bookstore/storefront:dev`.
+Build the two images and load them into the cluster first. Chapter 00.07 built
+only the catalog's:
+
+```sh
+docker build -t bookstore/catalog:dev examples/bookstore/app/catalog
+docker build -t bookstore/storefront:dev examples/bookstore/app/storefront
+kind load docker-image bookstore/catalog:dev bookstore/storefront:dev \
+  --name bookstore
+```
+
+**Start here directly.** From the repository root, `make lab-start CH=01.04`
+brings a local kind cluster to step 1
+([how it works](../examples/labs/README.md)).
 
 We now **graduate** catalog from a bare Pod to a self-healing Deployment,
 carrying forward the probes ([01.02](02-health-and-lifecycle.md)) and the
@@ -662,6 +672,9 @@ for each new Pod to be Ready before it removes an old one, and with
 `maxUnavailable: 0` the old Pods keep running, so the rollout would stall at
 the new Pods rather than replace good Pods with refused ones. A Deployment that
 applies is not a Deployment that runs.
+
+**Check your work.** From the repository root, `make lab-check CH=01.04` tells
+you which points of this lab are done and which are not yet.
 
 > **Lineage note.** `01-catalog-pod.yaml` and `02-catalog-pod-sidecar.yaml`
 > are the bare-Pod seeds from [01.01](01-pods.md) and

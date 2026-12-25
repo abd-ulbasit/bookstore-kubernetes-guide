@@ -119,6 +119,10 @@ there. Use a kind cluster from
 [00.07](../00-foundations/07-local-cluster-setup.md). The output below comes
 from a one-node lab cluster with a different name. Your node names will differ.
 
+**Start here directly.** From the repository root, `make lab-start CH=01.06`
+brings a local kind cluster to step 1
+([how it works](../examples/labs/README.md)).
+
 **No Bookstore manifest in this chapter.** The Bookstore's services are
 Deployments and a StatefulSet, not per-node agents, so a DaemonSet here would be
 contrived. Its real DaemonSet is the logging agent in
@@ -510,6 +514,10 @@ command terminated with exit code 1
 ls: /var/run/secrets/kubernetes.io/serviceaccount: No such file or directory
 exit=1
 ```
+
+**Check your work.** From the repository root, `make lab-check CH=01.06` tells
+you which points of this lab are done and which are not yet. Run it before
+step 6, which removes the agent.
 
 ### 6. Clean up
 
