@@ -121,6 +121,12 @@ Pod, as [01.01](../01-core-workloads/01-pods.md#debug-containers) does.
 
 ## Lab: attack, harden, re-attack
 
+**Start here directly.** From the repository root, `make lab-start CH=05.02`
+brings the guide's kind cluster to the start of this lab, and you begin at the
+lab header ([how it works](../examples/labs/README.md)). Save the files and
+run the commands in `full-guide/`, because the Bookstore check below reads
+files by paths that start there.
+
 ### Lab header
 
 - **Tier A.** A kind cluster on a Linux host. The node runs Kubernetes v1.37.0
@@ -259,6 +265,13 @@ spec:
     - name: app
       image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662  # busybox:1.36
       command: ["sleep", "1800"]
+```
+
+Save it as `victim.yaml` and apply it:
+
+```sh
+kubectl apply -f victim.yaml
+kubectl wait --for=condition=Ready pod/victim -n p05-02-attack --timeout=120s
 ```
 
 Next, the same runtime with `privileged: true`. It has no `hostPID`, so it
@@ -425,6 +438,8 @@ the key's owner and mode, and the first ten bytes of the cluster CA key, which
 are the PEM armour. No key material reaches the transcript:
 
 ```sh
+kubectl apply -f escape-hostpath.yaml
+kubectl wait --for=condition=Ready pod/escape-hostpath -n p05-02-attack --timeout=120s
 kubectl exec -n p05-02-attack escape-hostpath -- sh -c '
 id -u
 grep ^CapEff /proc/self/status | tr -s "\t" " "
@@ -487,6 +502,8 @@ spec:
 ```
 
 ```sh
+kubectl apply -f escape-hostpath-nonroot.yaml
+kubectl wait --for=condition=Ready pod/escape-hostpath-nonroot -n p05-02-attack --timeout=120s
 kubectl exec -n p05-02-attack escape-hostpath-nonroot -- sh -c '
 id -u
 grep ^CapEff /proc/self/status | tr -s "\t" " "
@@ -549,6 +566,8 @@ spec:
 ```
 
 ```sh
+kubectl apply -f escape-socket.yaml
+kubectl wait --for=condition=Ready pod/escape-socket -n p05-02-attack --timeout=120s
 kubectl exec -n p05-02-attack escape-socket -- sh -c '
 R=unix:///run/containerd/containerd.sock
 echo "containers visible: $(crictl -r $R ps -q 2>/dev/null | wc -l)"
@@ -937,7 +956,8 @@ Linux only, and it failed.
 ### Baseline and restricted, one namespace each
 
 `p05-02-baseline` enforces `baseline` and warns on `restricted`. A default Pod
-in it shows the difference between the two lists:
+in it shows the difference between the two lists. Save it as
+`victim-baseline.yaml`:
 
 <!-- gate: insecure-on-purpose -->
 
@@ -1121,6 +1141,13 @@ rabbitmq reaches Ready as UID 999 with the same read-only root. The
 `Time to start RabbitMQ` line in the output is the boot time the lab recorded,
 and the startup probe in the manifest holds the liveness probe off until the
 port opens.
+
+**Check your work.** From the repository root, `make lab-check CH=05.02` tells
+you which points of this lab are done and which are not yet. Run it before the
+clean-up, which removes what it reads. It covers the attacks, the hardened
+victim and the Bookstore under `restricted`, not the two recordings after the
+clean-up. The point about the Pod Security levels already passes once the
+namespaces are labelled.
 
 ### Clean up
 
