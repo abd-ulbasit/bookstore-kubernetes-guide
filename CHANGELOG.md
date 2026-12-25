@@ -177,15 +177,24 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the failover instead of watching without end. 09.01 lists metrics-server among
   the components, gives Kyverno's install and the two edits of the prod overlay
   as commands, names four files to save and waits for Prometheus, KEDA and the
-  policy reports.
+  policy reports. It also says which blocks of 06.04 to run for KEDA.
+- Chapters of Part 07, the same way. 07.02 no longer watches without end and
+  runs its scans in a subshell, so that later steps still find the files. 07.04
+  gives `argocd admin settings rbac can` its `--namespace`, shows the commands
+  for the probe Application and removes Argo CD after the objects that need it.
+  07.05 applies the database migration before the canary, waits for the first
+  revision and for Prometheus, and no longer uses `kubectl get -w`.
+- Chapter 09.01: the kind config publishes ports 80 and 443 on 127.0.0.1 only,
+  not on every interface of your machine.
 
 ### Added
 - `make lab-start CH=02.03` brings a local kind cluster to the first step of a
   chapter's lab, `make lab-check CH=02.03` checks the result point by point, and
   `make lab-list` shows the chapters that have both: 00.07 and 00.08, all of
   Parts 01, 02 and 03, 04.01 to 04.03, 05.00 to 05.02, 05.05, 05.07, 05.08,
-  05.10, 06.01 to 06.06, 08.01 to 08.05 and 09.01. Each has one small file in `examples/labs` that names the
-  chapter's own commands and copies none. The Part 04 labs use a three-node
+  05.10, 06.01 to 06.06, 07.01, 07.02, 07.04, 07.05, 08.01 to 08.05 and 09.01.
+  Each has one small file in `examples/labs` that names the chapter's own
+  commands and copies none. The Part 04 labs and 08.01 use a three-node
   cluster, and lab-start refuses a cluster with another number of nodes or
   other published ports. For 09.01 lab-start makes only the cluster and the
   images. The `lab-commands` workflow proves every file on a runner: start,
