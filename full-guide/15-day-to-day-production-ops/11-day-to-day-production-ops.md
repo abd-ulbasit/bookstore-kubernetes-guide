@@ -374,6 +374,9 @@ curl -X POST -H 'Content-Type: application/json' \
   $SLACK_WEBHOOK_PLATFORM_FINOPS
 ```
 
+`$SLACK_WEBHOOK_PLATFORM_FINOPS` is the incoming webhook URL of your own Slack
+channel. Set it before you run the block.
+
 The 30-minute target: 5 minutes opening dashboards, 15 minutes
 inspecting, 10 minutes writing + posting. Anything past 45 minutes
 means the dashboards are too dense; tune the dashboard, not the
@@ -550,6 +553,8 @@ grep -rhoE 'image: [^ ]+@sha256:[0-9a-f]{64}' helm/ | sort -u
 crane digest <IMAGE>:<UPSTREAM_TAG>
 ```
 
+`<IMAGE>:<UPSTREAM_TAG>` is one image and its upstream tag from the manifests.
+
 ```text
 # Illustrative output of the yq command (not captured):
 falco	privileged	2027-06-30
@@ -609,6 +614,8 @@ kubectl get rolebindings -A -o json | jq -r '
 aws eks list-access-entries --cluster-name <CLUSTER>
 ```
 
+`<CLUSTER>` is the name of your EKS cluster.
+
 Every line the commands print is a standing grant to review. A group subject
 is a Keycloak group in this guide, so its members need the same review in the
 identity provider.
@@ -650,6 +657,13 @@ the sprint paid off; if not, the team needs to surface the toil
 sources more honestly.
 
 ### Alert-driven remediation with guard rails (kind)
+
+**Run it with its script.** The blocks in steps 6a to 6o show what
+[labs/15-11-remediation.sh](../examples/security-lab/labs/15-11-remediation.sh)
+runs, so do not paste them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/15-11-remediation.sh`.
+It needs a `kind-` context on a cluster you own.
 
 Steps 0 to 6 above are illustrative: nothing in them ran. This section
 ran, as the Lab tier paragraph at the top of the chapter says. The

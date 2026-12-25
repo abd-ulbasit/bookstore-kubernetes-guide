@@ -550,6 +550,12 @@ makes the safe pattern *enforceable at admission* via Kyverno
 
 ### 4. A composite action for the steps the Go services share
 
+**Run it with its script.** The blocks in sections 4 to 6 show what
+[labs/15-02-actions.sh](../examples/security-lab/labs/15-02-actions.sh) runs,
+so do not paste them one by one.
+From the root of the repository:
+`bash full-guide/examples/security-lab/labs/15-02-actions.sh`.
+
 Each Go template sets up Go the same way in two of its jobs. In the catalog
 template, `actions/checkout` and `actions/setup-go` appear at lines 130 and
 133, and again at 187 and 190. The orders and payments-worker templates

@@ -344,6 +344,9 @@ POST     Postmortem within 48h               n/a     n/a          required for a
 
 ## Hands-on with the Bookstore Platform
 
+**Placeholders.** `<READ-ONLY-PROFILE>` below is the name of an AWS CLI
+profile whose identity has only the read access described here.
+
 This walks a representative DR drill end-to-end against the
 **kind-cluster simulation** of the bookstore-platform (two clusters,
 one acts as primary, one as DR; the procedures are byte-identical to

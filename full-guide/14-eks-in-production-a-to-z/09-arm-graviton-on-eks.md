@@ -261,6 +261,9 @@ INSPECT:
 
 ## Hands-on with the Bookstore Platform
 
+**Placeholders.** `<REGISTRY>` below is the host name of your own container
+registry.
+
 ### 0. Prerequisites
 
 - The bookstore-platform tree applied with `enable_graviton_pool = true`

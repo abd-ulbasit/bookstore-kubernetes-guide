@@ -301,6 +301,11 @@ SLSA BUILD LEVELS (v1.2):
 
 ## Hands-on with the Bookstore Platform
 
+**Placeholders.** Fill in these words before you run a command that holds
+them. `<ORG>` and `<REPO>` are your GitHub organisation and repository,
+`<ACCOUNT-ID>` and `<REGION>` are those of your ECR registry, and `<DIGEST>` is
+the image digest that your pipeline pushed.
+
 ### 0. Prerequisites
 
 - The bookstore-platform tree applied with `enable_image_signing = true`

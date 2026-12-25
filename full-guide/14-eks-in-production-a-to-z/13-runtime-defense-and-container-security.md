@@ -261,6 +261,9 @@ flowchart TB
 
 ## Hands-on with the Bookstore Platform
 
+**Placeholders.** `<TARGET>` is the name of the Pod in the alert, and `<NS>`
+is its namespace.
+
 Output blocks in this section are illustrative. They show what to look
 for; this chapter's run did not capture them. The commands match chart
 4.13.0, the version `falco.tf` pins.
@@ -415,8 +418,8 @@ spec:
         name: decoy-shadow
 ```
 
-Save the three objects in one file, separated by `---`, then apply it and
-check that the read succeeded:
+Save the three objects in one file, `runtime-test.yaml`, separated by `---`,
+then apply it and check that the read succeeded:
 
 ```bash
 kubectl apply -f runtime-test.yaml
