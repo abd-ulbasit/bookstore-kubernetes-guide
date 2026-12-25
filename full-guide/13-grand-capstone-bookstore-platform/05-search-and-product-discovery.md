@@ -473,7 +473,7 @@ vault kv patch kv/bookstore-platform/meilisearch sink_key=@"$P1305_WORK/sink-key
 vault kv put -mount=secret bookstore-platform/acme-books/meilisearch \
   search_key=@"$P1305_WORK/search-key"
 unset SINK_KEY SEARCH_KEY
-rm -rf "${P1305_WORK:-}"
+rm -f "$AUTH_CONF" "$P1305_WORK/sink-key" "$P1305_WORK/search-key"
 ```
 
 Write `master_key` the same way before the first ExternalSecret syncs: generate
@@ -558,9 +558,16 @@ kubectl -n kafka-system get kafkaconnector
 
 ### 6. Walk a row through the pipeline
 
+Set `DB_DSN` yourself, because no Secret in this tree holds it. It is the
+connection string of the database that the connector reads (`database.dbname`
+in `debezium-connector.yaml`), for a role that may insert into `public.books`,
+at an address your machine can reach. The table needs the columns `id`,
+`title`, `author`, `price` and `tenant_id`, and no manifest here creates it.
+The last line removes the directory that holds the search key file from step
+4.
+
 ```sh
-# Insert a row into the books table (use the Postgres in CNPG; here the
-# psql variable $DB_DSN is set from the per-tenant Secret).
+# Insert a row into the books table of that database.
 psql "$DB_DSN" <<'SQL'
 INSERT INTO books (id, title, author, price, tenant_id)
 VALUES ('k8s-in-action', 'Kubernetes in Action', 'Marko Luksa', 49.99, 'acme-books');
@@ -588,6 +595,7 @@ curl -s -K "$SEARCH_AUTH" "http://localhost:7700/indexes/books-acme-books/search
 #   "offset": 0,
 #   "estimatedTotalHits": 1
 # }
+rm -rf "${P1305_WORK:-}"
 ```
 
 **The source half, recorded.** The script
@@ -625,9 +633,9 @@ the lab.
 ### 7. Deploy the v2 search service
 
 ```sh
-# Build the image (the source is at examples/bookstore-platform/app/search/)
-cd examples/bookstore-platform/app/search
-docker build -t bookstore-platform/search:dev .
+# Build the image from the source directory.
+APP=examples/bookstore-platform/app/search
+docker build -t bookstore-platform/search:dev "$APP"
 kind load docker-image bookstore-platform/search:dev --name bookstore-platform-us-east
 
 # Create the tenant ns + apply
@@ -638,7 +646,8 @@ kubectl create namespace bookstore-platform-acme-books --dry-run=client -o yaml 
     pod-security.kubernetes.io/warn=restricted -o yaml | \
   kubectl apply -f -
 
-kubectl apply -f external-secret.yaml -f deployment.yaml -f service.yaml
+kubectl apply -f "$APP/external-secret.yaml" -f "$APP/deployment.yaml" \
+  -f "$APP/service.yaml"
 kubectl -n bookstore-platform-acme-books rollout status deployment/search
 ```
 
@@ -652,11 +661,17 @@ the only egress allowed.
 
 ### 8. Curl the v2 endpoint through the Istio gateway
 
-With the JWT obtained in [13.04 step 3](04-real-auth-keycloak-irsa-istio-jwt.md):
+Use the token from [13.04 step 3](04-real-auth-keycloak-irsa-istio-jwt.md),
+which that step keeps in `TOKEN`; run it again in this shell if the variable
+is gone. [13.07 step 2](07-edge-gateway-waf-rate-limiting.md) writes
+`edge-ca.crt`, so run this step after it, from the same directory, with the
+port-forward of 13.07 step 5.
 
 ```sh
 # EDGE_CA is the edge CA certificate file exported in 13.07. The output below
 # is illustrative, not captured.
+EDGE_CA=edge-ca.crt
+JWT="$TOKEN"
 curl -s --cacert "$EDGE_CA" -H "Authorization: Bearer $JWT" \
   "https://localhost:8443/api/v2/search?q=kuberentes"   # typo!
 # {"hits":[{"id":"k8s-in-action","title":"Kubernetes in Action",...}],

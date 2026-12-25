@@ -223,11 +223,17 @@ namespace, the Strimzi CRDs (which are cluster-wide) and its client image.
 
 ### 1. Apply the outbox schema
 
+Set `DB_DSN` yourself before this step. It is the connection string of your
+database, at an address your machine can reach, for a role that may create
+tables. The script ends with `GRANT` lines for the roles `outbox` and
+`payments_worker`, so both must exist first. The `outbox-publisher-db` Secret
+of step 4 is for the publisher, which may only read and mark outbox rows.
+
 ```sh
 kubectl config use-context kind-bookstore-platform-us-east
 
-# DB_DSN comes from the outbox-publisher-db Secret (ESO). The DDL creates the
-# outbox and payments tables and grants each role its own rows.
+# The DDL creates the outbox and payments tables and grants each role its own
+# rows.
 psql "$DB_DSN" -f examples/bookstore-platform/payments/outbox-ddl.sql
 ```
 
@@ -265,6 +271,7 @@ kind load docker-image bookstore-platform/events:dev --name bookstore-platform-u
 cd ../payments-gateway
 docker build -t bookstore-platform/payments-gateway:dev .
 kind load docker-image bookstore-platform/payments-gateway:dev --name bookstore-platform-us-east
+cd ../../../..
 ```
 
 ### 3. Stripe key handling: sandbox or mock
@@ -277,6 +284,14 @@ a sandbox account, and copy the `sk_test_...` key and the `whsec_...` webhook
 secret. In production, ESO fills these Secrets from Vault
 (`payments/stripe-eso-externalsecret.yaml`). On a cluster without Vault, type
 each value at the prompt:
+
+The Secrets go into `bookstore-platform-payments`, which the first object of
+`outbox-publisher.yaml` creates. Apply that object alone now:
+
+```sh
+awk '/^---/{n++} n==1' examples/bookstore-platform/payments/outbox-publisher.yaml \
+  | kubectl apply -f -
+```
 
 ```sh
 read -rs STRIPE_KEY
@@ -599,6 +614,11 @@ Kafka cluster, the topics and Postgres, and then runs the checks. The commands
 below are the script's. `$K` is the script's kubectl variable, `$NS` is the
 lab namespace, and `$PSQL` runs `psql` against the lab's Postgres. Steps 8c,
 8d, 8h and 8j are deliberate failures or stops.
+
+**Run it with its script.** The blocks below show what
+[labs/13-06-kafka.sh](../examples/security-lab/labs/13-06-kafka.sh) runs, so
+do not paste them one by one. From the root of the repository:
+`bash full-guide/examples/security-lab/labs/13-06-kafka.sh`.
 
 **8a. Tools.** The lab starts from a cluster with no Strimzi CRDs, and the
 count of them is 0.

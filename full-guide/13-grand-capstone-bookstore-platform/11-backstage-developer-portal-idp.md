@@ -255,7 +255,8 @@ configs:
 ```
 
 Create the token once, logged in to Argo CD as an admin, and store it in Vault
-(the External Secret in step 2 reads it):
+as the property `token` of `bookstore-platform/backstage/argocd`, on the same
+mount as the platform's other secrets (the External Secret in step 2 reads it):
 
 ```sh
 argocd account generate-token --account backstage
