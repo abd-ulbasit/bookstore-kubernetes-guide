@@ -235,6 +235,10 @@ honest "needs the CRD" behaviour; (9a to 9i) generators, replacements,
 components, transformer configs, failing builds, schema checks and a KRM
 function, with no cluster.
 
+**Start here directly.** From the repository root, `make lab-start CH=07.02`
+brings a local kind cluster to step 1, with step 0 done
+([how it works](../examples/labs/README.md)).
+
 ### 0. Prerequisites: a fresh cluster, the images (self-bootstrapping)
 
 Identical self-bootstrap to every prior chapter. The base pulls postgres, redis
@@ -316,8 +320,11 @@ Watch it converge. The comments show the results to expect. The lab run did
 not reach this step, so none of this output is captured:
 
 ```sh
-kubectl get pods -n bookstore -w
+kubectl rollout status statefulset/postgres -n bookstore --timeout=300s
+kubectl wait deployment --all -n bookstore --for=condition=Available --timeout=300s
+kubectl get pods -n bookstore
 # Expected: postgres-0 Running; catalog/orders/storefront/payments-worker/redis/rabbitmq Ready
+kubectl wait job/db-migrate -n bookstore --for=condition=Complete --timeout=300s
 kubectl get job db-migrate -n bookstore         # the schema migration Job (Completed)
 kubectl logs job/db-migrate -n bookstore        # "migration complete"
 ```
@@ -842,6 +849,11 @@ deletes the `catalog` Deployment, it also `$patch: delete`s the base catalog
 **HPA** (82-) in the same component; its `scaleTargetRef` would otherwise
 point at a deleted Deployment and orphan the autoscaler; re-introduce
 autoscaling against `catalog-stable` in the overlay if you want it.
+
+**Check your work.** From the repository root, `make lab-check CH=07.02` tells
+you which points of this lab are done and which are not yet. It reads steps 2
+and 4, so run it before the clean-up below. The other steps change only scratch
+files and leave nothing in the cluster to read.
 
 Clean up the throwaway namespace and the scratch copies first:
 
