@@ -167,7 +167,9 @@ What did not work the first time, shown rather than hidden:
 
 **Start here directly.** From the repository root, `make lab-start CH=05.00`
 brings the guide's kind cluster to this point, and you begin with the next
-heading ([how it works](../examples/labs/README.md)). Work in `full-guide/`.
+heading ([how it works](../examples/labs/README.md)). Work in `full-guide/`. On a cluster that
+ran other labs, it also removes what they left, the Bookstore's workloads and
+database included.
 
 ### Set up the target, a neighbour and the weak app
 

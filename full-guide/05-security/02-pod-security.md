@@ -125,7 +125,9 @@ Pod, as [01.01](../01-core-workloads/01-pods.md#debug-containers) does.
 brings the guide's kind cluster to the start of this lab, and you begin at the
 lab header ([how it works](../examples/labs/README.md)). Save the files and
 run the commands in `full-guide/`, because the Bookstore check below reads
-files by paths that start there.
+files by paths that start there. On a cluster that
+ran other labs, it also removes what they left, the Bookstore's workloads and
+database included.
 
 ### Lab header
 

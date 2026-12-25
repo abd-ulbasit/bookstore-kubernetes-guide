@@ -120,6 +120,8 @@ makes a kind cluster of this lab's own, `p05-07`, with `restricted` as its
 default, and you begin at the open namespace, which the next pages attack
 ([how it works](../examples/labs/README.md)). Save the files and run the
 commands in `full-guide/`.
+Run again on a cluster that has been used, it deletes that cluster and makes a
+new one.
 
 ### Lab header
 

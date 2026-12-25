@@ -100,6 +100,8 @@ namespaces for the attack, respond and clean-up steps
 ([how it works](../examples/labs/README.md)). Save the files and run the
 commands in `full-guide/`. The audit, Falco and Trivy Operator parts need the
 clusters that the header below describes, and are not part of it.
+Run again on a cluster that has been used, it deletes that cluster and makes a
+new one.
 
 ### Lab header
 
