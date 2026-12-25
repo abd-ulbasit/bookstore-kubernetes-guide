@@ -386,6 +386,8 @@ ready, the APIService turns available, and `kubectl top` answers:
 
 ```sh
 kubectl -n metrics-server rollout status deployment/metrics-server --timeout=300s
+# the API server notices a few seconds after the Pod is ready
+kubectl wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io --timeout=120s
 kubectl get apiservice v1beta1.metrics.k8s.io
 kubectl top nodes
 ```
