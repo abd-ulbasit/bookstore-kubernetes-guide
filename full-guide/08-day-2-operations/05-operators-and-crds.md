@@ -236,6 +236,10 @@ reversibly, never by editing `10-`, `14-` or `16-`.
 > archiving or PITR. The production notes name the upstream docs for both, and
 > [chapter 08.07](07-database-recovery-with-cloudnativepg.md) runs them.
 
+**Start here directly.** From the repository root, `make lab-start CH=08.05`
+brings a local kind cluster to step 1, with step 0 done
+([how it works](../examples/labs/README.md)). It covers steps 1 to 8.
+
 ### 0. Prerequisites: fresh cluster, images and the Bookstore namespace
 
 ```sh
@@ -246,6 +250,9 @@ for s in catalog orders payments-worker storefront; do docker build -t bookstore
 cd ../../..
 for s in catalog orders payments-worker storefront; do kind load docker-image bookstore/$s:dev --name bookstore; done
 
+```
+
+```sh
 # We need the bookstore ns + config/secret + the app's stateless tier; the
 # CANONICAL postgres StatefulSet (20-) is intentionally NOT applied here: 
 # this chapter stands up the OPERATOR-managed Postgres as the alternative.
@@ -800,13 +807,25 @@ Service:
 ```sh
 PRIMARY=$(kubectl get cluster bookstore-db -n bookstore -o jsonpath='{.status.currentPrimary}')
 kubectl delete pod "$PRIMARY" -n bookstore
-kubectl get cluster bookstore-db -n bookstore -w
+for i in $(seq 90); do
+  NEW=$(kubectl get cluster bookstore-db -n bookstore -o jsonpath='{.status.currentPrimary}')
+  [ "$NEW" != "$PRIMARY" ] && break
+  sleep 2
+done
+kubectl wait cluster/bookstore-db -n bookstore \
+  --for=jsonpath='{.status.readyInstances}'=3 --timeout=300s
+kubectl get cluster bookstore-db -n bookstore
 ```
 
-Stop the watch when `currentPrimary` names a different pod and the Cluster
-reports three ready instances again. Catalog and orders reach the new primary
+The loop waits up to three minutes for `currentPrimary` to name another Pod,
+and the wait for three ready instances. The listing shows the new primary. Catalog and orders reach the new primary
 through the same name, `bookstore-db-rw`, because their DSN names the Service
 and not a pod. That is the rewire's purpose.
+
+**Check your work.** From the repository root, `make lab-check CH=08.05` tells
+you which points of this lab are done and which are not yet. It covers steps 4
+to 8: the operator, the Cluster, the rewire and the failover. Run it before
+step 9, which takes the rewire back.
 
 ### 9. Revert the rewire, then clean up
 
