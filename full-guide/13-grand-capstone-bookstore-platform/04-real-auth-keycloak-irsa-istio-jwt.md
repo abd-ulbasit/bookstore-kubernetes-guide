@@ -478,6 +478,9 @@ The gateway's certificate comes from the edge CA that
 [13.07](07-edge-gateway-waf-rate-limiting.md) exports. Pass that CA with
 `--cacert`, and resolve the public name to the port-forward, so the
 certificate is checked and nothing is skipped with `-k`.
+`edge-ca.crt` does not exist until
+[13.07 step 2](07-edge-gateway-waf-rate-limiting.md) writes it, so come back
+to the calls below after that step.
 
 ```sh
 kubectl -n istio-system port-forward svc/istio-ingressgateway 8443:443 >/dev/null 2>&1 &

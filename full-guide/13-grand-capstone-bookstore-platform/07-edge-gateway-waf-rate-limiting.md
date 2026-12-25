@@ -363,8 +363,8 @@ kubectl -n bookstore-platform logs -l gateway.networking.k8s.io/gateway-name=boo
 ### 6. Test per-tenant rate limit
 
 ```sh
-# First, get a JWT for tenant acme-books (from ch.13.04 step 3)
-# ... assume $JWT is set ...
+# The token of ch.13.04 step 3. Run that step again if TOKEN is gone.
+JWT="$TOKEN"
 
 # Hammer the API: 105 requests in <10s. The local rate limiter is
 # 100 / 10s / tenant; the 101st onward should return 429.

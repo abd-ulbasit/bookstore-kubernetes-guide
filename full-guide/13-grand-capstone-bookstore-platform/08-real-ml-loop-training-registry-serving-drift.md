@@ -433,7 +433,8 @@ kubectl -n bookstore-platform-ml patch inferenceservice recommender --type merge
 `edge-ca.crt` is the edge CA that 13.07 exports once. The loop checks the
 edge's certificate against that CA; it does not skip the check with `-k`.
 The tenant token stays out of the argument list: it goes in a 0600 curl
-config file.
+config file. `JWT` is the tenant token: set it with `JWT="$TOKEN"` after
+[13.04 step 3](04-real-auth-keycloak-irsa-istio-jwt.md).
 
 ```sh
 JWT_AUTH="$(mktemp)"

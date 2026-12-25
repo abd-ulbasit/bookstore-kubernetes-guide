@@ -920,9 +920,14 @@ tenant-ml   bookstore-platform-ml-cq   True
 ```
 
 A reserved name is refused at admission, before Crossplane reconciles
-anything. Dry-run the same claim with `tenantName: system`:
+anything. Make a copy of the sample claim with the name and `tenantName`
+changed to `system`, and dry-run it:
 
 ```sh
+sed -e 's/name: acme-books$/name: system/' \
+  -e 's/tenantName: acme-books/tenantName: system/' \
+  examples/bookstore-platform/crossplane/sample-claim-acme-books.yaml \
+  > system-claim.yaml
 kubectl apply --dry-run=server -f system-claim.yaml
 ```
 

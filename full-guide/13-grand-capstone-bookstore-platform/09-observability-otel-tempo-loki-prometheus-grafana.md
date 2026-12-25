@@ -335,7 +335,8 @@ spec:
 
 The store reads the `secret` KV v2 mount (ch.13.06), so the key is relative to
 that mount. Seed the Vault path before the ExternalSecret syncs. The password
-is generated and never printed:
+is generated and never printed. Replace `<admin token>` with a Vault token of
+your own that may write that path:
 
 ```sh
 kubectl -n vault exec -i vault-0 -- sh -c '
