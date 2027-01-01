@@ -91,6 +91,7 @@ grows with the chapters.
 - [07: Preview environments and fleet upgrade waves](07-delivery/07-preview-environments-and-upgrade-waves.md)
 - [08: Image builds and registry operations inside the cluster](07-delivery/08-image-builds-and-registry-operations.md)
 - [09: CI engines on Kubernetes: Jenkins and GitLab CI](07-delivery/09-ci-engines-jenkins-and-gitlab.md)
+- [10: Shipping software into a cluster you do not run](07-delivery/10-shipping-software-into-a-cluster-you-do-not-run.md)
 
 ## Part 08: Day-2 Operations
 
