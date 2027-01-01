@@ -175,6 +175,8 @@
     {"ask": "one pod cannot reach another pod", "want": ["02.06", "08.03", "02.01"], "kind": "error"},
     {"ask": "The node was low on resource: ephemeral-storage", "want": ["19.01", "03.03"], "kind": "pasted"},
     {"ask": "Warning Unhealthy: Startup probe failed", "want": ["01.02"], "kind": "pasted"},
-    {"ask": "Error: UPGRADE FAILED: context deadline exceeded", "want": ["07.01"], "kind": "pasted"}
+    {"ask": "Error: UPGRADE FAILED: context deadline exceeded", "want": ["07.01"], "kind": "pasted"},
+    {"ask": "temporal workflow non-determinism error after deploy", "want": ["20.08"], "kind": "error"},
+    {"ask": "undo earlier steps when an order fails, saga", "want": ["20.08", "13.06"], "kind": "concept"}
   ]
 }

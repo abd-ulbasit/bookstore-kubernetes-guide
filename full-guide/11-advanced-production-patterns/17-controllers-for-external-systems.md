@@ -82,7 +82,9 @@ operator itself is in [11.02][c02]. The CRD is in [11.13][c13]. Reconcile
 correctness and testing are in [11.14][c14]. Composing resources with Crossplane
 is the sibling topic in [11.15][c15], and it is read on its own. Here the
 question is narrower: what the controller must do when the thing it manages
-cannot be trusted to answer at once.
+cannot be trusted to answer at once. A process that runs its steps once and
+ends, such as an order, is in
+[20.08](../20-services-behind-the-platform/08-a-process-that-takes-days.md).
 
 Two later chapters pick up what this one leaves out. Chapter [11.16](16-partitions-pauses-and-fencing.md)
 covers fencing, which two controllers that act at

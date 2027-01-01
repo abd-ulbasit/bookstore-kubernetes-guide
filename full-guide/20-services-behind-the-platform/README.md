@@ -52,6 +52,9 @@ chapters are numbered in reading order.
 - **[20.07 Running a message pipeline from the consumer side][ch2007].** What
   the owner of a consumer handles when messages back up or cannot be
   processed.
+- **[20.08 A process that takes days: durable workflows with
+  Temporal][ch2008].** An order that survives crashes, waits for hours, undoes
+  its steps and gets new code while old runs are open.
 
 ## The rules for this Part
 
@@ -100,4 +103,5 @@ programs they run on purpose.
 [ch2005]: 05-make-it-faster-and-prove-it.md
 [ch2006]: 06-changing-and-reviewing-code-you-did-not-write.md
 [ch2007]: 07-running-a-message-pipeline-from-the-consumer-side.md
+[ch2008]: 08-a-process-that-takes-days.md
 [kind-config]: ../examples/security-lab/kind/cluster-restricted-default.yaml
