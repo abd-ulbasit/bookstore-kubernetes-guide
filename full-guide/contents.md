@@ -215,7 +215,8 @@ grows with the chapters.
 > a GPU node into service, and in 12.21 to 12.25, training that survives
 > failure, collectives and the GPU fabric, Ray, observing training, and placing
 > and feeding large training jobs, and in 12.26 and 12.27, an LLM gateway and a model
-> release controller, both written in Go.
+> release controller, both written in Go, and in 12.28, a retrieval service
+> with an evaluation gate.
 > Every chapter runs CPU-only on kind. The GPU path is cited from upstream and
 > marked not run, and the GPU Operator's privileged namespace is a registered
 > exception ([12.02](12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md)).
@@ -268,6 +269,9 @@ grows with the chapters.
 - [27: A model release controller](12-kubernetes-for-machine-learning/27-a-model-release-controller.md):
   a new model file passes a quality gate and a traffic gate before it serves,
   in a controller that is killed, fed a damaged file and overruled by a person.
+- [28: A retrieval service with an evaluation gate](12-kubernetes-for-machine-learning/28-a-retrieval-service-with-an-evaluation-gate.md):
+  documents in PostgreSQL with pgvector, answers from a small model, and a gate
+  that compares two configurations question by question.
 
 ## Part 13: Grand Capstone: Bookstore Platform v2
 
@@ -371,7 +375,7 @@ what it only cites:
 
 - GKE and AKS for engineers who know EKS: [10.11][c1011] and [10.12][c1012],
   taught from the providers' documentation with offline labs.
-- The ML platform without a GPU: Part 12, from [12.11][c1211] to [12.27][c1227],
+- The ML platform without a GPU: Part 12, from [12.11][c1211] to [12.28][c1228],
   on kind, CPU runners and simulators, with every GPU path cited and marked
   not run.
 
@@ -382,7 +386,7 @@ what it only cites:
 [c1012]: 10-cloud-and-managed-kubernetes/12-aks-for-eks-engineers.md
 [c1211]: 12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md
 [c1225]: 12-kubernetes-for-machine-learning/25-placing-and-feeding-large-training-jobs.md
-[c1227]: 12-kubernetes-for-machine-learning/27-a-model-release-controller.md
+[c1228]: 12-kubernetes-for-machine-learning/28-a-retrieval-service-with-an-evaluation-gate.md
 
 ## Part 18: DevSecOps in practice
 

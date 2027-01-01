@@ -1293,5 +1293,33 @@
    }
   ],
   "note": "Releases build on each other in one script; more than usual stays open."
+ },
+ "12-kubernetes-for-machine-learning/28-a-retrieval-service-with-an-evaluation-gate.md": {
+  "fold": [
+   {
+    "id": "step-5-exact-search-against-hnsw",
+    "why": "a measurement that changes nothing later"
+   },
+   {
+    "id": "step-6-vectors-and-words",
+    "why": "a comparison"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "reading list"
+   },
+   {
+    "id": "rebuild-it",
+    "why": "exercise"
+   }
+  ]
  }
 }

@@ -177,7 +177,7 @@ Each row says where Part 12 meets the risk, or why it does not.
 | LLM05 Improper Output Handling | Not present: the output is a list of book ids, not free text | not in this part |
 | LLM06 Excessive Agency | Pipeline steps and the scaffolder act with broad rights | 07, 08 |
 | LLM07 System Prompt Leakage | Not present: there is no system prompt | not in this part |
-| LLM08 Vector and Embedding Weaknesses | Not present: the recommender keeps no vector store | not in this part |
+| LLM08 Vector and Embedding Weaknesses | Not present: the recommender keeps no vector store. A service with one is built in [12.28](28-a-retrieval-service-with-an-evaluation-gate.md) (LLM09 in the 2026 list) | 12.28 |
 | LLM09 Misinformation | A poor recommendation is a quality problem, handled by evaluation, not a security control | 07 |
 | LLM10 Unbounded Consumption | Accelerator hours and serving capacity, abused as cost | 02, 03, 08 |
 

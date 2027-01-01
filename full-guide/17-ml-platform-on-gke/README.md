@@ -15,7 +15,7 @@ chapters and 420,547 words, and it is thorough.
 > The same subjects are taught elsewhere, and each chapter says what ran and
 > what it only cites:
 >
-> - **On CPU and simulators:** Part 12, [12.11][c1211] to [12.27][c1227], is
+> - **On CPU and simulators:** Part 12, [12.11][c1211] to [12.28][c1228], is
 >   the counterpart. Its labs run on kind and on CPU runners, with simulated
 >   engines, stub exporters or a small model on the CPU, and every GPU path in
 >   it is cited from upstream and marked not run. The notes under the table
@@ -256,4 +256,4 @@ it otherwise is the fastest way to lose an ML platform loop.
 [c1223]: ../12-kubernetes-for-machine-learning/23-ray-on-kubernetes.md
 [c1224-gpu]: ../12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md#gpu-efficiency-busy-is-not-useful
 [c1224-idle]: ../12-kubernetes-for-machine-learning/24-observing-training-and-gpu-efficiency.md#allocated-but-idle
-[c1227]: ../12-kubernetes-for-machine-learning/27-a-model-release-controller.md
+[c1228]: ../12-kubernetes-for-machine-learning/28-a-retrieval-service-with-an-evaluation-gate.md
