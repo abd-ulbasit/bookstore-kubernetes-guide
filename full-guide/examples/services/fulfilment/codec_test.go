@@ -2,10 +2,14 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/temporal"
 )
 
 func TestCodecHidesTheOrderAndOpensOnlyWithTheKey(t *testing.T) {
@@ -39,6 +43,27 @@ func TestCodecPassesPlainPayloadsThrough(t *testing.T) {
 	dc := converter.NewCodecDataConverter(converter.GetDefaultDataConverter(), c)
 	if err := dc.FromPayload(plain, &got); err != nil || got != "hello" {
 		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+// A failure message is not a payload. Without EncodeCommonAttributes the name
+// in it would reach the server in the clear.
+func TestCodecHidesTheFailureMessage(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(keyFile, bytes.Repeat([]byte{1}, 32), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o, err := withCodec(client.Options{}, keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := o.FailureConverter.ErrorToFailure(temporal.NewNonRetryableApplicationError("card declined for Ada Lovelace", errDeclined, nil))
+	stored, err := f.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(stored, []byte("Ada")) {
+		t.Fatal("the name is readable in the failure")
 	}
 }
 

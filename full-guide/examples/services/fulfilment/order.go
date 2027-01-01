@@ -60,6 +60,8 @@ func (f Flow) Order(ctx workflow.Context, in Input) (string, error) {
 		// One attempt may take this long. A worker that dies is noticed only
 		// when it runs out, unless the activity heartbeats.
 		StartToCloseTimeout: 10 * time.Second,
+		// Do not start undoing while a step may still be running.
+		WaitForCancellation: true,
 		// No MaximumAttempts: an outage is waited out. An error that will
 		// never succeed says so itself and is not retried.
 		RetryPolicy: &temporal.RetryPolicy{
@@ -137,8 +139,6 @@ func bookingContext(ctx workflow.Context, in Input) workflow.Context {
 	if !in.NoHeartbeat {
 		o.HeartbeatTimeout = 5 * time.Second
 	}
-	// Do not start undoing while the booking may still be running.
-	o.WaitForCancellation = true
 	return workflow.WithActivityOptions(ctx, o)
 }
 

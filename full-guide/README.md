@@ -63,7 +63,7 @@ running every lab takes longer: the full course in production is then <!-- size:
 
 ## What you can do after each Part
 
-<a id="table-of-contents"></a>All <!-- size:guide -->199 chapters<!-- /size --> are in
+<a id="table-of-contents"></a>All <!-- size:guide -->200 chapters<!-- /size --> are in
 the [table of contents](contents.md).
 
 ### Basics

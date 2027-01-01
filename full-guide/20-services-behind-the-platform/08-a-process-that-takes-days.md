@@ -230,9 +230,9 @@ The footprint at the end of the recorded run:
 
 <!-- gate: output -->
 ```text
-bookstore-control-plane 1.015GiB / 15.61GiB
-node cgroup memory peak: 2618 MiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1409
+bookstore-control-plane 1022MiB / 15.61GiB
+node cgroup memory peak: 2611 MiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=240
 ```
 
 The first line is the whole kind node, with everything in it. The peak counts
@@ -254,8 +254,9 @@ setup that keeps its state in a real database. It is not highly available.
 
 The namespace and the server are below, as the script applies them. The Secret
 `db` is created by the script from a random password. PostgreSQL, the schema
-Job, the operator Pod, the UI, the Services and the program's own Deployments
-are in the [script][script], not here. Each carries the same fields.
+Job, the operator Pod, the UI, the Services, the program's own Deployments and
+the shop's NetworkPolicies are in the [script][script], not here. Each Pod
+carries the same security fields.
 
 ```yaml
 apiVersion: v1
@@ -346,9 +347,9 @@ tp operator cluster health
 <!-- gate: output -->
 ```text
 NAME                       READY   UP-TO-DATE   AVAILABLE   AGE
-deployment.apps/admin      1/1     1            1           20s
-deployment.apps/postgres   1/1     1            1           35s
-deployment.apps/temporal   1/1     1            1           20s
+deployment.apps/admin      1/1     1            1           19s
+deployment.apps/postgres   1/1     1            1           36s
+deployment.apps/temporal   1/1     1            1           19s
 
 NAME               STATUS     COMPLETIONS   DURATION   AGE
 job.batch/schema   Complete   1/1           9s         29s
@@ -410,14 +411,14 @@ kill 1 of app=naive (SIGKILL)
 kill 2 of app=naive (SIGKILL)
 kill 3 of app=naive (SIGKILL)
 kill 4 of app=naive (SIGKILL)
-placed=50 shipped_accepted=17 shipped_unknown=33 errors=0
-orders=50 reserved=50 charges=47 charge_requests=47 finished=17 refunds=0 released=0
-charged_not_finished=30 stock_held=33 charged_twice=0 alerts=0
+placed=50 shipped_accepted=16 shipped_unknown=34 errors=0
+orders=50 reserved=50 charges=48 charge_requests=48 finished=16 refunds=0 released=0
+charged_not_finished=32 stock_held=34 charged_twice=0 alerts=0
 first stuck: naive-005 naive-006 naive-007
 ```
 
-Of 50 orders, 47 were charged and 17 finished. 30 customers paid and have no
-order that will ever move, and 33 reservations still hold stock. For 33 of the
+Of 50 orders, 48 were charged and 16 finished. 32 customers paid and have no
+order that will ever move, and 34 reservations still hold stock. For 34 of the
 orders, the report that the parcel shipped was answered "never heard of this
 order": the new process has an empty map.
 
@@ -478,6 +479,8 @@ ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
     // One attempt may take this long. A worker that dies is noticed only
     // when it runs out, unless the activity heartbeats.
     StartToCloseTimeout: 10 * time.Second,
+    // Do not start undoing while a step may still be running.
+    WaitForCancellation: true,
     // No MaximumAttempts: an outage is waited out. An error that will
     // never succeed says so itself and is not retried.
     RetryPolicy: &temporal.RetryPolicy{
@@ -501,8 +504,9 @@ func (s temporalShop) place(ctx context.Context, in Input) error {
 
 While a run with that ID is open, the server does not start a second one. The
 guarantee ends when the run closes: by default a closed run's ID may be used
-again ([workflow ID][wfid]). A shop that must never place one order twice
-checks that itself, or sets a reuse policy.
+again ([workflow ID][wfid]). A reuse policy can refuse it, but only while the
+closed run is retained (72 hours here). A shop that must never place one order
+twice checks that in its own database.
 
 #### 2a: kill the workers
 
@@ -547,7 +551,7 @@ calls keyed-001
 <!-- gate: output -->
 ```text
 placed=10 shipped_accepted=10 shipped_unknown=0 errors=0
-no run with prefix keyed- is open (waited 3 s)
+no run with prefix keyed- is open (waited 4 s)
 orders=10 reserved=10 charges=10 charge_requests=20 finished=10 refunds=0 released=0
 charged_not_finished=0 stock_held=0 charged_twice=0 alerts=0
 keyed-001: reserve=1/1 charge=1/2 ship=1/1 finish=1/1
@@ -584,14 +588,14 @@ calls nokey-001
 <!-- gate: output -->
 ```text
 placed=10 shipped_accepted=10 shipped_unknown=0 errors=0
-no run with prefix nokey- is open (waited 4 s)
+no run with prefix nokey- is open (waited 3 s)
 orders=10 reserved=10 charges=20 charge_requests=20 finished=10 refunds=0 released=0
 charged_not_finished=0 stock_held=0 charged_twice=10 alerts=0
 nokey-001: reserve=1/1 charge=2/2 ship=1/1 finish=1/1
 ```
 
 Ten customers paid twice, and no run was left open. From the engine's side
-each activity failed once and then succeeded. **Durable
+each charge failed once and then succeeded. **Durable
 execution is not exactly-once execution.** It is at-least-once with a record,
 and the record cannot know what the other side did.
 
@@ -718,8 +722,9 @@ failing workflow tasks, because nothing else will tell you.
 
 Before the restart the fault did not show. A worker keeps a run in memory and
 continues it there ([sticky execution][sticky]). Replay happens when that
-memory is gone, which in production means a rollout or a crash, long after the
-change was tested by hand.
+memory is gone: after a rollout or a crash, when the cache is full (10,000 runs
+by default), or when the worker is too busy to take the task within five
+seconds. That can be long after the change was tested by hand.
 
 The script ends this run by hand:
 
@@ -865,7 +870,7 @@ calls t4hang-001
 <!-- gate: output -->
 ```text
 placed=1 shipped_accepted=1 shipped_unknown=0 errors=0
-no run with prefix t4hang- is open (waited 3 s)
+no run with prefix t4hang- is open (waited 4 s)
 ChargeCard attempt=2 after=activity StartToClose timeout
 t4hang-001: reserve=1/1 charge=1/2 ship=1/1 finish=1/1
 ```
@@ -910,12 +915,12 @@ workers killed 5 s into a 20 s booking
   Type                BookShipment
   State               Started
   Attempt             2
-  LastStartedTime     3 seconds ago
-parcel booked 27 s after the kill
+  LastStartedTime     6 seconds ago
+parcel booked 22 s after the kill
 ```
 
 The server missed the heartbeats, gave the work to a new worker as attempt 2,
-and the booking finished 27 seconds after the kill. The 20 seconds of booking
+and the booking finished 22 seconds after the kill. The 20 seconds of booking
 are part of that.
 
 #### 4d (deliberate): the same with no heartbeat
@@ -931,12 +936,12 @@ workers killed 5 s into a 20 s booking
   Type                BookShipment
   State               Started
   Attempt             1
-  LastStartedTime     14 seconds ago
-parcel booked 137 s after the kill
+  LastStartedTime     13 seconds ago
+parcel booked 136 s after the kill
 ```
 
 Still attempt 1, long after its worker was gone. Only the 2 minute
-Start-To-Close could end it, and the parcel was booked after 137 seconds. A
+Start-To-Close could end it, and the parcel was booked after 136 seconds. A
 short Start-To-Close would fix this and would also cut off a slow booking that
 is still working. A heartbeat separates the two: the long timeout bounds a
 slow attempt, and the short one finds a dead worker.
@@ -984,7 +989,7 @@ summary u5decl-
 <!-- gate: output -->
 ```text
 placed=5 shipped_accepted=0 shipped_unknown=0 errors=0
-no run with prefix u5decl- is open (waited 3 s)
+no run with prefix u5decl- is open (waited 4 s)
 orders=5 reserved=5 charges=0 charge_requests=5 finished=0 refunds=0 released=5
 charged_not_finished=0 stock_held=0 charged_twice=0 alerts=0
 ```
@@ -1013,8 +1018,9 @@ u5bad-001: reserve=1/1 charge=1/1
 ```
 
 `Canceled`, and the customer is still charged with the stock still reserved. A
-cancelled context starts nothing new, so every undo activity returned at once
-with a cancellation error. This is the easiest mistake in the chapter to make,
+cancelled context starts nothing new, so the first undo activity returned at
+once with a cancellation error, and the function returned without trying the
+other two. This is the easiest mistake in the chapter to make,
 because the run's status looks exactly like the correct one.
 
 #### 5c: a disconnected context
@@ -1034,23 +1040,30 @@ u5good-001: reserve=1/1 charge=1/1 unship=0/1 refund=1/1 release=1/1
 
 `workflow.NewDisconnectedContext` gives a context that the cancellation does
 not reach. Refund and release ran. `unship=0/1` is the provider ignoring the
-undo of a booking that never happened. `bookingContext` sets
-`WaitForCancellation`, so the workflow does not start undoing while the booking
-may still be running.
+undo of a booking that never happened. The options that every activity gets
+set `WaitForCancellation`, so the workflow does not start undoing while a step
+may still be running: a step in flight finishes or stops first, and its undo
+comes after it. Without that line, a cancel during the charge can send the
+refund before the money has moved, and the refund finds nothing to undo. A
+cancel that arrives during `Finish` is too late, and the order completes.
 
 Test for this. The module has a test that cancels a waiting order and checks
 which activities ran, and one that proves the broken form undoes nothing
-([order_test.go][ordertest]).
+([order_test.go][ordertest]). The SDK's test environment ignores
+`WaitForCancellation`, so a history saved from a run that was cancelled during
+the charge guards it in the replay test ([testdata/][testdata]).
 
 #### 5d: an undo that keeps failing
 
 An undo step cannot be given up: somebody's money is on the other side. The
-refund keeps being tried, and at attempt 5 it tells a person.
+refund keeps being tried, and from attempt 5 it tells a person. The alert goes
+to the same provider that is failing, so every later attempt sends it again.
+Its key does not change, so it takes effect once.
 
 ```go
 func (a *Activities) RefundCard(ctx context.Context, in Input) error {
     err := a.post(ctx, opRefund, in)
-    if err != nil && activity.IsActivity(ctx) && activity.GetInfo(ctx).Attempt == alertAfter {
+    if err != nil && activity.IsActivity(ctx) && activity.GetInfo(ctx).Attempt >= alertAfter {
         activity.GetLogger(ctx).Error("refund keeps failing, telling a person", "order", in.ID, "error", err)
         if aerr := a.post(ctx, opAlert, in); aerr != nil {
             activity.GetLogger(ctx).Error("alert failed", "error", aerr)
@@ -1082,14 +1095,15 @@ placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
   Attempt             8
   MaximumAttempts     0
   LastFailure         {"message":"refund: 503 Service Unavailable: Service Unavailable","source":"GoSDK","applicationFailureInfo":{}}
-u5ref-001: reserve=1/1 charge=1/1 ship=1/1 unship=1/1 refund=0/7 alert=1/1
-time=2027-01-01T19:58:47.171Z level=ERROR msg="refund keeps failing, telling a person" Namespace=bookstore TaskQueue=fulfilment WorkerID=1@worker-78b585f4f8-wx76k@ ActivityID=34 ActivityType=RefundCar
-no run with prefix u5ref- is open (waited 9 s)
-u5ref-001: reserve=1/1 charge=1/1 ship=1/1 unship=1/1 refund=1/8 release=1/1 alert=1/1
+u5ref-001: reserve=1/1 charge=1/1 ship=1/1 unship=1/1 refund=0/7 alert=1/3
+time=2027-01-01T21:33:01.538Z level=ERROR msg="refund keeps failing, telling a person" Namespace=bookstore TaskQueue=fulfilment WorkerID=1@worker-86454c976c-n74rc@ ActivityID=34 ActivityType=RefundCar
+no run with prefix u5ref- is open (waited 13 s)
+u5ref-001: reserve=1/1 charge=1/1 ship=1/1 unship=1/1 refund=1/8 release=1/1 alert=1/3
 ```
 
 At 45 seconds the refund was on attempt 8 with no maximum, the provider had
-received 7 requests and one alert, and the log had the line for a person.
+received 7 refund requests and 3 alert requests, of which one took effect, and
+the log had the line for a person.
 After `/repair` the next attempt succeeded, and only then was the stock
 released. A later undo waits behind the one that fails. If the order of two
 undo steps does not matter, run them side by side.
@@ -1141,7 +1155,7 @@ placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
 21  WORKFLOW_TASK_STARTED   
 22  WORKFLOW_TASK_COMPLETED 
 23  TIMER_STARTED   
-no run with prefix wait- is open (waited 9 s)
+no run with prefix wait- is open (waited 10 s)
 23  TIMER_STARTED   
 24  TIMER_FIRED 
 46  WORKFLOW_EXECUTION_FAILED   
@@ -1177,10 +1191,10 @@ docker run --rm p20-08/tools:1 sh -c 'go test -count=1 -run "ThreeDays|NeverShip
 ```text
 --- PASS: TestShippedAfterThreeDays (0.00s)
 --- PASS: TestNeverShippedIsUndoneNewestFirst (0.00s)
-ok      github.com/bookstore-platform/fulfilment    0.014s
+ok      github.com/bookstore-platform/fulfilment    0.012s
 ```
 
-Two tests that wait 72 hours of workflow time took 14 ms of yours.
+Two tests that wait 72 hours of workflow time took 12 ms of yours.
 
 ### Step 7: change the code while orders are open
 
@@ -1236,8 +1250,12 @@ release v2-unpatched cannot continue this run: [TMPRL1100] During replay, a matc
 replay of 3 saved histories with release v2-patched: pass
 ```
 
-The plain change fails with the position in the history where it differs, and
-the patched one passes. This ran before any worker was touched.
+The plain change fails and names event 23, the first place where the SDK
+notices. The change itself is earlier, at event 11: the history has
+`ChargeCard` there and the new code asks for `FraudCheck`. The SDK matched the
+two by position and carried on, until an activity met a timer. So search
+backwards from the event in the message. The patched code passes, and all of
+this ran before any worker was touched.
 
 Keep such histories in CI. Export them from a test system, choose runs that
 reach different branches, and refresh them when the code moves on. The test can
@@ -1261,8 +1279,8 @@ summary chg-
 ```text
 placed=0 shipped_accepted=30 shipped_unknown=0 errors=0
 open: 30
-  Status   WorkflowId  Type     StartTime  
-  Running  chg-001     Order  2 minutes ago
+  Status   WorkflowId  Type    StartTime  
+  Running  chg-001     Order  1 minute ago
 WORKFLOW_TASK_FAILED_CAUSE_NON_DETERMINISTIC_ERROR
 [TMPRL1100] During replay, a matching Timer command was expected in history event position 23. However, the replayed code did not produce that. Possible causes are nondeterministic workflow definition code, or an incompatible change in the workflow definition.
 orders=30 reserved=30 charges=30 charge_requests=30 finished=0 refunds=0 released=0
@@ -1272,8 +1290,8 @@ first stuck: chg-001 chg-002 chg-003
 
 Thirty signals were accepted, and thirty orders are still open, charged and
 holding stock. No run failed; none can move. The error names event position
-23, where the history has the timer of the waiting step and the new code wants
-something else first. Rolling back is the other way out, and was not run
+23. That is where the shifted steps run into the timer of the waiting step, not
+where the code changed. Rolling back is the other way out, and was not run
 here. Runs that had started on the new code would then be the broken ones.
 
 #### 7d: the same step behind GetVersion
@@ -1305,7 +1323,7 @@ calls after-001
 
 <!-- gate: output -->
 ```text
-no run with prefix chg- is open (waited 13 s)
+no run with prefix chg- is open (waited 16 s)
 orders=30 reserved=30 charges=30 charge_requests=30 finished=30 refunds=0 released=0
 charged_not_finished=0 stock_held=0 charged_twice=0 alerts=0
 placed=1 shipped_accepted=1 shipped_unknown=0 errors=0
@@ -1318,7 +1336,8 @@ The 30 stuck orders finished without a fraud check, which is what they were
 promised, and the new order `after-001` had one. Nothing was charged twice.
 
 A patch stays in the code until no open run, and no closed run you still need
-to replay, is older than it. Then remove the old branch. Several patches in
+to replay, is older than it. Then raise the minimum version to 1 and delete
+the old branch, but keep the `GetVersion` call. Several patches in
 one function get hard to read, which is the reason for the next part.
 
 #### 7e: Worker Versioning
@@ -1326,10 +1345,11 @@ one function get hard to read, which is the reason for the next part.
 With [Worker Versioning][versioning], the server knows which build of your
 worker each run belongs to. A **pinned** run finishes on the build that started
 it. Old and new workers run side by side, and new runs go to the build you make
-current. No patch is needed for a pinned run. The project recommends this as
-the default way to ship workflow changes, with patching as the fallback where
-you cannot run two versions at once. It needs server 1.29.1 and Go SDK 1.35.0
-or newer.
+current. No patch is needed for a pinned run. The project recommends Worker
+Versioning as the default way to ship workflow changes, with patching as the
+fallback where you cannot run two versions at once. It is generally available
+since March 2026 ([announcement][vga]) and needs server 1.29.1 and Go SDK
+1.35.0 or newer.
 
 ```go
 if buildID != "" {
@@ -1372,7 +1392,7 @@ tp worker deployment describe --name fulfilment | sed -n '/Version Summaries/,$p
 Successfully set the current worker deployment version
 placed=10 shipped_accepted=10 shipped_unknown=0 errors=0
 placed=0 shipped_accepted=10 shipped_unknown=0 errors=0
-no run with prefix pin- is open (waited 4 s)
+no run with prefix pin- is open (waited 3 s)
 no run with prefix newv- is open (waited 0 s)
 pin-001: reserve=1/1 charge=1/1 ship=1/1 finish=1/1
 newv-001: reserve=1/1 fraud=1/1 charge=1/1 ship=1/1 finish=1/1
@@ -1385,10 +1405,17 @@ Version Summaries:
 `pin-001`, started on `v1`, finished without a fraud check. `newv-001` had
 one. The same code that stranded 30 orders in 7c was safe here, because no run
 of `v1` ever replayed on it. `v1` shows `draining`: keep its workers until it
-has drained, then delete them. With orders that wait up to 72 hours, that is
-up to three days of two Deployments. The older Build ID versioning APIs are
-planned for removal in server 1.34 ([release notes][rel]); do not start with
-them.
+has drained, then delete them. Pinning needs one worker Deployment per release
+until that release has drained, so with orders that wait up to 72 hours, three
+releases within three days mean up to four Deployments.
+
+Pinning is not the only behaviour. For runs that span several releases and do
+not use continue-as-new, which an order open for days may well do, the
+project's decision guide recommends **Auto-Upgrade**: runs move to the new
+build, and changes still need patches. It also says not to pin with blue-green
+deployments ([Worker Versioning][versioning]). The older Build ID versioning
+APIs are planned for removal in server 1.34 ([release notes][rel]); do not
+start with them.
 
 ### Step 8: running it
 
@@ -1448,7 +1475,7 @@ summary during-
 <!-- gate: output -->
 ```text
 deployment.apps/temporal scaled
-pod/temporal-6479cbdcd-rxpvv condition met
+pod/temporal-6479cbdcd-h2wf6 condition met
 -- one start while there is no server:
 Nothing is listening at temporal:7233
 downtimer-001: reserve=1/1 charge=1/1 ship=1/1
@@ -1459,10 +1486,10 @@ listening", so the shop must keep the order and try again. Then:
 
 <!-- gate: output -->
 ```text
-healthy 2 s after the Pod was ready
+healthy 1 s after the Pod was ready
 placed=5 shipped_accepted=5 shipped_unknown=0 errors=0
 placed=0 shipped_accepted=10 shipped_unknown=0 errors=0
-no run with prefix down is open (waited 29 s)
+no run with prefix down is open (waited 25 s)
 no run with prefix during- is open (waited 0 s)
 orders=10 reserved=10 charges=10 charge_requests=10 finished=10 refunds=0 released=0
 charged_not_finished=0 stock_held=0 charged_twice=0 alerts=0
@@ -1473,9 +1500,14 @@ charged_not_finished=0 stock_held=0 charged_twice=0 alerts=0
 
 Everything that had been accepted was still there. The 10 waiting orders
 finished. For the 5 in flight, there were 7 charge requests for 5 charges: two
-charges were sent again, and the key absorbed both. `downtimer-001` was
+charge requests were repeats, and the key absorbed them. `downtimer-001` was
 never reported shipped, so its timer ran out and it was undone; `ship=1/2`
 shows its booking was also asked for twice.
+
+A healthy server is not the end of the outage. The waiting orders needed
+another 25 seconds here, and the first order after the restarts of 8f, the one
+in step 9a, took 60 seconds (53 to 60 in five runs of the lab). The lab did not
+find out why.
 
 An engine is one more thing that stops new work when it is down. Your order
 endpoint needs an answer for that: refuse, or store and start later, for
@@ -1498,8 +1530,8 @@ tp task-queue describe -t fulfilment
 placed=30 shipped_accepted=0 shipped_unknown=0 errors=0
 Task Queue Statistics:
     BuildID    TaskQueueType  ApproximateBacklogCount  ApproximateBacklogAge  BacklogIncreaseRate  TasksAddRate  TasksDispatchRate
+  UNVERSIONED  workflow                            30  33.140722436s                   0.45191917    0.45191917                  0
   UNVERSIONED  activity                             0  0s                                       0             0                  0
-  UNVERSIONED  workflow                            30  33.171316765s                    0.5155925     0.5155925                  0
 ```
 
 `ApproximateBacklogCount` is 30 and the oldest task is about 33 seconds old.
@@ -1514,7 +1546,7 @@ tp task-queue describe -t fulfilment | grep -A3 'Task Queue Statistics'
 ```text
 Task Queue Statistics:
     BuildID    TaskQueueType  ApproximateBacklogCount  ApproximateBacklogAge  BacklogIncreaseRate  TasksAddRate  TasksDispatchRate
-  UNVERSIONED  workflow                             0  0s                              -0.6465837             0          0.6465837
+  UNVERSIONED  workflow                            30  33.140722436s                   0.45191917    0.45191917                  0
   UNVERSIONED  activity                             0  0s                                       0             0                  0
 ```
 
@@ -1593,7 +1625,7 @@ calls rest-002
 ```text
 the server believes these are open: 2
 placed=0 shipped_accepted=2 shipped_unknown=0 errors=0
-no run with prefix rest- is open (waited 10 s)
+no run with prefix rest- is open (waited 29 s)
 rest-001: reserve=1/2 charge=1/2 ship=1/2 finish=1/2
 rest-002: reserve=2/2 charge=2/2 ship=2/2 finish=2/2
 ```
@@ -1640,7 +1672,7 @@ it. The card is declined here to make that error appear.
 
 ```bash
 shop drive -prefix pii -n 1 -customer "Grace Hopper" -card declined -ship-after -1s
-wait_done pii- 60
+wait_done pii- 180
 echo "history rows holding the name: $(name_rows 'Grace Hopper')"
 ui_history pii-001 | grep -o 'card declined for [A-Za-z ]*' | head -1
 ui_history pii-001 | jq -r "$INPUT"
@@ -1649,10 +1681,10 @@ ui_history pii-001 | jq -r "$INPUT"
 <!-- gate: output -->
 ```text
 placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
-no run with prefix pii- is open (waited 57 s)
+no run with prefix pii- is open (waited 60 s)
 history rows holding the name: 7
 card declined for Grace Hopper
-{"ID":"pii-001","Customer":"Grace Hopper","Card":"declined","BookSeconds":1,"NoHeartbeat":false,"ShipWithin":0,"Placed":"2027-01-01T20:08:08.099622677Z"}
+{"ID":"pii-001","Customer":"Grace Hopper","Card":"declined","BookSeconds":1,"NoHeartbeat":false,"ShipWithin":0,"Placed":"2027-01-01T21:41:53.74559518Z"}
 ```
 
 The name is in 7 rows of the server's history table, and the UI's API returns
@@ -1709,7 +1741,7 @@ placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
 no run with prefix enc- is open (waited 3 s)
 history rows holding the name: 0
 0
-{"metadata":{"encoding":"YmluYXJ5L2VuY3J5cHRlZA=="},"data":"nQLBXPWAGtQqhN5/lfai/2KkD3Nxk9wBMcOMCCc9MUH2K5xSO59hT+tEWv4N
+{"metadata":{"encoding":"YmluYXJ5L2VuY3J5cHRlZA=="},"data":"K5EPrXK2J1If04EsmoaMmslpcHJ0XFuSdLdv6vsz84XWraSqu0Xxo9kiMjMp
 -- still readable:
   WorkflowId            enc-001
   Type                  Order
@@ -1725,12 +1757,12 @@ history rows holding the name: 0
 23  ACTIVITY_TASK_SCHEDULED ReleaseStock
 ```
 
-The name is in no row, the UI shows ciphertext, and the failure reads
+The name is in no history row, the UI shows ciphertext, and the failure reads
 `Encoded failure`. The operator has lost something real: the inputs, results
 and error messages. Still readable are the workflow ID, type, task queue,
 status, and the names of the activities. So put no personal data in a workflow
 ID, and treat search attributes the same way, since the codec does not cover
-them.
+them ([data converters][converters]).
 
 To give operators the clear text again, a [codec server][dataenc] decodes for
 the UI and CLI on request. It can read everything, so it needs authentication
@@ -1786,7 +1818,9 @@ credential was asked for.
 
 The server's namespace gets a default deny in both directions and then only
 what is used: DNS; the program's client and worker Pods and the operator Pods
-to port 7233; the server and the schema Job to the database.
+to port 7233; the server and the schema Job to the database. A connection needs
+a rule at both ends, so the database has a rule for what may come in and the
+server and the Job each have one for what may go out.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -1850,6 +1884,19 @@ spec:
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
+metadata: {name: schema, namespace: p20-08-temporal}
+spec:
+  podSelector:
+    matchLabels: {app: schema}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: postgres}
+      ports: [{port: 5432}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
 metadata: {name: operators, namespace: p20-08-temporal}
 spec:
   podSelector:
@@ -1878,6 +1925,7 @@ networkpolicy.networking.k8s.io/default-deny created
 networkpolicy.networking.k8s.io/dns created
 networkpolicy.networking.k8s.io/server created
 networkpolicy.networking.k8s.io/database created
+networkpolicy.networking.k8s.io/schema created
 networkpolicy.networking.k8s.io/operators created
     ✓ DNS resolved (1 address)
     ? TCP check inconclusive: diagnosis deadline reached
@@ -1894,8 +1942,29 @@ Know what this control is. It decides by namespace and Pod label, not by who is
 asking. Anyone who can create a Pod labelled `app: worker` in `p20-08-shop`
 gets full access again, and every allowed Pod may do everything: start, signal,
 cancel, terminate, read every history. Anyone who may `exec` into the operator
-Pod has the same. The lab also applies no NetworkPolicy to the shop's
-namespace, which a real one needs, as in [02.06][c0206].
+Pod has the same. The shop's namespace has had its own default deny since the
+set-up, with allows for DNS, the server, the provider and step 1's service, as
+in [02.06][c0206]. Those policies are in the [script][script]. They do not help
+here: the stranger is stopped at the server's end.
+
+#### 10c: the upgrade path under the policy
+
+The schema Job of the set-up ran before any policy existed. `upgrade.yaml` is
+the same Job with only its `update-schema` command, which is what a server
+upgrade runs first.
+
+```bash
+kubectl apply -f upgrade.yaml
+kubectl -n $TNS wait --for=condition=complete job/schema-upgrade --timeout=120s
+```
+
+<!-- gate: output -->
+```text
+job.batch/schema-upgrade created
+job.batch/schema-upgrade condition met
+```
+
+The Job reached PostgreSQL and finished with the policies in place.
 
 For identity, the server supports mTLS between clients and itself, and a
 `ClaimMapper` with an `Authorizer` that decides per call and per Temporal
@@ -2154,7 +2223,7 @@ accident.
 [c2007]: 07-running-a-message-pipeline-from-the-consumer-side.md
 [script]: ../examples/security-lab/labs/20-08.sh
 [transcript]: ../examples/security-lab/evidence/20-08.txt
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53189984325
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53201414419
 [src]: ../examples/services/fulfilment/
 [dockerfile]: ../examples/services/fulfilment/Dockerfile
 [broken]: ../examples/services/fulfilment/broken/broken.go
@@ -2181,7 +2250,9 @@ accident.
 [limits]: https://docs.temporal.io/workflow-execution/limits
 [can]: https://docs.temporal.io/workflow-execution/continue-as-new
 [codecdoc]: https://docs.temporal.io/payload-codec
-[failconv]: https://docs.temporal.io/default-custom-data-converters
+[failconv]: https://docs.temporal.io/failure-converter
+[converters]: https://docs.temporal.io/default-custom-data-converters
+[vga]: https://temporal.io/blog/ga-worker-versioning-public-preview-upgrade-on-continue-as-new
 [dataenc]: https://docs.temporal.io/production-deployment/data-encryption
 [noop]: https://github.com/temporalio/temporal/blob/v1.33.0/common/authorization/noop_authorizer.go
 [mainsrc]: https://github.com/temporalio/temporal/blob/v1.33.0/cmd/server/main.go
