@@ -1,736 +1,1464 @@
 # 15.08: Feature flags and dark launches
 
-> Decoupling **deploy** from **release**: a binary that ships dark
-> (the new code is in production but disabled by a flag), then a
-> targeted flag flip rolls the feature to a subset, then a wider
-> subset, then 100%. The four flag use-cases: **dark launch**,
-> **canary by cohort**, **A/B experiment**, **kill switch**.
-> Provider trade-offs: **Flagsmith** (self-hosted; this chapter's default),
-> **LaunchDarkly** (SaaS; data-residency cost), **Unleash** (self-
-> hosted alternative), **OpenFeature** (the SDK abstraction). The
-> stale-flag accumulation footgun; flags vs config; the < 60-second
-> kill-switch use case as the most-valuable flag.
+> A **feature flag** separates **deploy** from **release**: the new code runs
+> in production switched off, and a change to a flag, not a new image, decides
+> who gets it. This chapter runs that on kind with one small service, the
+> **OpenFeature** SDK and **flagd**, and breaks it on purpose: a slow flag
+> change, a flag service that is down, a bad value, a broken file, a kill
+> switch that switches itself back on. It then checks flags in a build and
+> removes one in the safe order.
 
-**Estimated time:** ~30 min read · ~60 min hands-on
+**Estimated time:** ~35 min read · ~35 min hands-on (the lab is scripted)
 
-**Prerequisites:** [Part 15 ch.07](./07-rollback-playbook.md): rollback is the alternative this chapter decouples deploy from · [Part 15 ch.06](./06-progressive-delivery-in-production.md): canary that flags complement, not replace · [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md): platform as a product
+**Tier:** A (kind). Run it only against clusters you own.
+
+**Prerequisites:** [Part 15 ch.07](./07-rollback-playbook.md): rollback, the
+other way to undo a release ·
+[Part 15 ch.06](./06-progressive-delivery-in-production.md):
+canaries, which flags complement and do not replace ·
+[Part 07 ch.05](../07-delivery/05-progressive-delivery.md): progressive
+delivery
 
 **You'll know after this:**
 
-- understand why decoupling deploy from release unlocks the four flag use-cases:
-  dark launch, canary by cohort, A/B experiment, kill switch
-- choose between Flagsmith (self-hosted, this chapter's default), LaunchDarkly
-  (SaaS, data-residency cost), Unleash (self-hosted alt), OpenFeature (SDK
-  abstraction)
-- implement a <60-second kill switch as the most-valuable flag use case
-- avoid stale-flag accumulation through a flag-cleanup cadence
-- distinguish a flag from a config and keep each in the right system
+- ship code switched off, then turn it on for one tenant or a share of users
+  who stay the same
+- say how long a flag change takes to arrive, and where that time goes
+- predict what users get when the flag service or the flag file is broken
+- choose a code default for each flag, a kill switch included
+- compare switching a flag off with a rollout undo, from measured times
+- fail a build on an ownerless, expired, missing or unused flag, and remove a
+  flag in the right order
 
 <!-- tags: feature-flags, day-2, app-cicd, gitops, observability -->
 
 ## Why this exists
 
-[Part 15 ch.07](07-rollback-playbook.md) shipped the rollback
-playbook for the cases where deploy + release are **the same act**:
-the binary lands; the new behaviour is on; if it's bad, you roll
-back. That model is unavoidable for some changes (a security patch;
-a perf fix that has no dark-launch path). But it has three structural
-costs:
+[Part 15 ch.07](07-rollback-playbook.md) covers the case where deploy and
+release are **the same act**: the binary lands, the new behaviour is on, and if
+it is bad you roll back. Some changes have to go that way, a security patch for
+one. It has three costs:
 
-1. **The rollback window is the regression window.** Every regression
-   means real customer impact while you mitigate. Even with Argo
-   Rollouts' 10% canary, 10% of customers see the bug.
-2. **The deploy IS the change.** You can't separate "ship the code"
-   from "turn on the feature". Coordinating a launch (marketing +
-   customer comm + the engineering team) requires aligning to the
-   deploy window: pressure on the deploy schedule that the team
-   pays for in 3am pages.
-3. **The kill switch problem.** A bad feature in production needs
-   to disable in **seconds**, not the **minutes** of a rollback. A
-   payment-processor outage; a recommendation model showing
-   inappropriate items; a compliance hold. Rollback is too slow.
+1. **Every user of the new version meets its bugs** until the old one is back.
+   A canary makes the group smaller and does not change which act turns the
+   behaviour on.
+2. **The launch is tied to the deploy window.** "Ship the code" and "turn the
+   feature on" cannot be scheduled apart.
+3. **Undoing one change undoes the release.** A rollback takes back everything
+   that shipped in the same image.
 
-**Feature flags decouple deploy from release.** The code ships dark
-(the flag is OFF; the new code is unreachable). The release is a
-**flag flip**: a configuration change, not a code change. The
-release window is independent of the deploy window. The kill switch
-is "flag flip OFF": < 60 seconds, no redeploy.
+A flag changes that shape. The code ships **dark**: it is in the image and no
+request reaches it. The release is a change to data, made when you choose, and
+undone without touching the other changes in the image.
 
-This chapter is the production discipline of feature flags on the
-Bookstore Platform: the **Flagsmith** install (self-hosted, this chapter's
-default for data residency), the **OpenFeature** SDK abstraction
-(vendor lock-in defence), the four use cases the platform actually
-ships, and the stale-flag governance discipline that keeps flag-debt
-manageable.
-
-> **In production:** Without feature flags, every release is a
-> rollback-or-no-rollback bet. With them, releases become **gradual
-> reveals**: code ships safely; flags flip incrementally;
-> regressions disable in seconds. The cost is operational
-> complexity (a flag service to operate; flag debt to manage); the
-> benefit is a fundamentally different release shape that turns
-> "release day" from a high-anxiety event into a routine
-> configuration change.
+It also adds a part that can fail. On 2025-06-12 Google Cloud had an outage in
+which a new code path "did not have appropriate error handling nor was it
+feature flag protected" ([incident report][gcp]). The same change had a
+"red-button" to turn the path off, and the report's commitments include that
+changes to critical binaries be "feature flag protected and disabled by
+default". That is the case for flags. The case for care is that the flag system
+is now a dependency of every request that asks it something.
 
 ## Mental model
 
-**Feature flags are the layer between "the code is in production"
-and "the customer sees the new behaviour". The two events are
-decoupled by a runtime check; the runtime check is configurable
-without redeploy; the configuration is versioned, audited, and
-observable.**
+**A flag is a runtime question with a default.** The code asks "is this on for
+this request?", a provider answers from rules that can change without a deploy,
+and if it cannot answer, the code gets the default it passed in. The
+OpenFeature specification requires that: an evaluation returns the caller's
+default on abnormal execution and does not throw ([spec][ofspec]).
 
-- **Flags vs config.** A **flag** is a runtime conditional whose
-  truth value can change without a deploy. A **config** value is a
-  parameter the binary reads at startup (or on SIGHUP); it
-  re-deploys to change. The boundary is a judgement call:
-  - If you'll **flip it more than once a quarter** → flag.
-  - If it has **per-tenant / per-user overrides** → flag.
-  - If a **kill-switch use case** applies → flag.
-  - Otherwise → config (Helm values; ConfigMap).
-  - The flag-everything anti-pattern: putting your DB hostname in a
-    flag. Don't. Flags ARE config that needs to change fast; config
-    that doesn't doesn't need a flag service.
-- **The four use cases.**
-  1. **Dark launch.** Code ships disabled; flag flips it on for a
-     subset (internal users → beta tenants → 10% → 50% → 100%).
-     The release IS the flag rollout, not the deploy.
-  2. **Canary by cohort.** A finer-grained version of Part 15 ch.06's
-     traffic-percentage canary: flag-gated cohorts (internal,
-     beta-tenants, enterprise) get different versions of the code-
-     path. Catches the "long-tail enterprise customer breaks even
-     though average is fine" failure that traffic-percentage canary
-     misses ([Part 15 ch.06 Diagram B](06-progressive-delivery-in-production.md)).
-  3. **A/B experiment.** Multivariate flag (33/33/33 split); each
-     variant is a different code path; outcomes (conversion, latency,
-     revenue) are measured. Time-boxed; ends with a decision.
-  4. **Kill switch.** The flag IS the disable. Default ON
-     (feature works); flip OFF (feature disabled, graceful
-     degradation). < 60 seconds end-to-end.
-- **Provider trade-offs.**
-  | Provider       | Cost              | Operational load          | Data residency |
-  |----------------|-------------------|---------------------------|----------------|
-  | **Flagsmith**  | self-host compute | Postgres, API and frontend Pods | yes, data stays in your cluster |
-  | **LaunchDarkly** | SaaS subscription, priced by the vendor | none | set by the vendor's region choice |
-  | **Unleash**    | self-host compute | Postgres and Pods         | yes, data stays in your cluster |
-  | **OpenFeature**| SDK abstraction   | a provider must exist     | n/a |
-  - This chapter's default: **Flagsmith** behind **OpenFeature**. The SDK
-    abstraction means swapping providers is a config change, not a
-    code change: the team can move to LaunchDarkly later if SaaS
-    becomes the right trade-off.
-- **Targeting: per-user vs per-tenant vs per-percentage.** Flags
-  support three targeting strategies; the right one depends on the
-  use case:
-  - **Per-user**: "this individual user gets the new behaviour".
-    For dogfooding (the team's own user IDs); for high-touch
-    enterprise customers ("turn it on for acme-corp's CEO only").
-  - **Per-tenant**: "all users in tenant X". The most common shape
-    for multi-tenant platforms; lets a tenant opt-in / opt-out.
-  - **Per-percentage**: "10% of all identities (deterministic hash)".
-    For statistical sampling: A/B tests; gradual rollouts that
-    don't care which 10%, just consistent which 10%.
-  - **Combination**: "internal + beta-tenants + 10% of enterprise"
-    is the realistic Bookstore Platform pattern.
-- **Kill switches are the most-valuable flag.** A team often
-  thinks they need a flag for the "future cool feature"; the team
-  ACTUALLY needs a flag for the "thing that goes wrong tomorrow".
-  In `sample-flag-config.json`, `kill_switch_checkout` and
-  `kill_switch_recommendations` default to ON. They stay ON until an
-  incident needs one flip.
-- **Default-on-failure.** Every flag call passes a SAFE default. The
-  default is what happens if the flag service is unreachable. For
-  kill switches, the default is "feature enabled", i.e. the flag
-  service being DOWN does NOT disable every kill-switched feature
-  (which would make the flag service a SPOF for the product).
-- **Flags are not authorization.** A flag chooses between code paths
-  the caller may already use. It never decides whether the caller may
-  act. The check for "may this user do this" stays in server code, with
-  its own tests, so a flag set wrong, or a flag service that is down,
-  cannot grant access.
-- **Who can flip, and the record.** Production flag changes go to the
-  platform team and on-call. Flagsmith documents role-based access control
-  as a paid-plan feature ([RBAC docs](https://docs.flagsmith.com/system-administration/rbac)).
-  This chapter's open-source install does not enforce it, so the restriction
-  is a process control. A flip is either a reviewed PR to
-  `sample-flag-config.json` or an entry in the incident log, and each one
-  records who made it, when, and the value before and after. The self-hosted
-  page lists audit logs under the Enterprise plan
-  ([Flagsmith self-hosted](https://www.flagsmith.com/self-hosted)), so the
-  record does not depend on them. During an incident, post every flip to
-  `#bookstore-platform-status` with the incident ID, the flag and the
-  reason.
+So a broken flag system does not show up as failed requests. It shows up as
+**every user silently getting the default**. Most of this chapter follows from
+that sentence.
 
-The trap to keep in view: **flags accumulate**. A flag has three
-states: "actively rolling out" → "rolled out at 100%" → "should be
-removed". Most flags get stuck at state 2; the codebase fills with
-`if flags.Bool("featureXyz")` branches that are always true; every
-code path doubles in cost-to-test. The Bookstore Platform's defence
-is the **30-day stale-flag policy**: every flag has an owner +
-expected-removal date; the weekly report names stale flags; an
-expired flag becomes a tech-debt ticket the platform team chases.
+- **Flag or config.** A **config** value is what a program needs in order to
+  run: an address, a pool size. It changes with a deploy or a restart. A
+  **flag** chooses behaviour while the program runs. Make something a flag if
+  you expect to change it in production without a deploy, if it differs per
+  tenant or user, or if you want to switch it off in an incident. A database
+  hostname is none of those.
+- **Four uses.**
 
-> **In production:** Flag-debt is the discipline failure that bites
-> back hardest. A codebase with 500 flags is a codebase no one can
-> reason about. Aggressive flag retirement is what separates teams
-> that use flags effectively from teams that drown in them.
+    | Use | What the flag does | How long it lives |
+    |---|---|---|
+    | Dark launch | off, then on for a growing group | until the rollout ends |
+    | Canary by cohort | new path for internal, beta or one tenant | one release |
+    | A/B experiment | splits users between variants to compare | a set period |
+    | Kill switch | on by default, turned off when it hurts | as long as the feature |
+
+- **Targeting.** Per user ("these ids"), per tenant ("everyone in acme") or per
+  percentage. A percentage is a **hash** of something stable, so the same user
+  gets the same answer on every request and on every replica. Step 2 shows what
+  happens when the hashed value is not stable.
+- **The default is a decision.** For a new code path it is "off": losing the
+  flags must not expose untested code. For a kill switch it is usually "on":
+  losing the flags must not switch the product off. Neither is safe in every
+  failure, and step 4 shows a kill switch undone by an outage.
+- **Flags are not authorization.** A flag picks between code paths the caller
+  may already use. Whether the caller may act stays a server-side check with
+  its own tests.
+- **Providers.** The code talks to the **OpenFeature** SDK, and a **provider**
+  plugs a flag system in behind it. OpenFeature is a CNCF Incubating project
+  ([CNCF][cncf]).
+
+    | Provider | Who runs it | Where flag data lives |
+    |---|---|---|
+    | **flagd** | you, one stateless process | a file or another source you give it |
+    | **Flagsmith** | you, API, frontend and Postgres | your cluster |
+    | **Unleash** | you, server and Postgres | your cluster |
+    | **LaunchDarkly** | the vendor | the region the vendor offers you |
+
+    The Bookstore Platform names **Flagsmith**, for data residency and a UI that
+    people who do not write YAML can use. This lab uses **flagd** because it
+    needs no database and no server beyond one container, which fits a laptop.
+    The SDK calls in the code are the same for both. The provider setup, the
+    failure behaviour and the delivery delay are not, so measure them again for
+    yours.
+
+Flags also **accumulate**. A flag goes from "rolling out" to "on for everyone"
+to "should be removed", and tends to stop at the second. Each one left behind
+is a branch that must still be read and tested. The rule here: every flag has an
+**owner**, a **purpose** and a **removal date**, a build fails when the date has
+passed (step 8), and a finished rollout is removed within 30 days.
 
 ## Threats and controls
 
 | Threat | Control in this chapter | Deeper |
 |---|---|---|
-| A flag decides an access check, so a wrong or unavailable flag opens an admin or tenant path | Flags choose among code paths the caller may already use. Authorization stays in server code, with its own tests | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
-| The environment key leaks from a manifest, a command line or a client bundle | The key comes from an ExternalSecret and reaches the Pod as a secret reference, never as a literal | [Part 15 ch.05](05-production-secrets-vault-eso.md), [Part 11 ch.05](../11-advanced-production-patterns/05-secrets-at-scale.md) |
-| A production flag changes with no named person, no reason and no record | Production flips go to the platform team and on-call, as a reviewed PR or a logged incident entry. The open-source edition does not enforce Flagsmith RBAC or audit logs, so this is a process control | [Part 15 ch.09](09-hotfix-workflow-and-breakglass.md) |
-| A stale flag keeps a dead branch reachable and untested | The 30-day removal rule: each flag has an owner and a removal date, and removal is a code PR | [Mental model](#mental-model) |
+| Whoever edits flags changes production behaviour | Flags in Git and reviewed; RBAC on one ConfigMap (step 1b); audit log | [05.01][c0501] |
+| A flag used as an access check | Authorization stays in server code; flags only pick paths | [05.01][c0501] |
+| Personal data sent to a flag system as targeting context | Opaque user id, tenant and request id only | [15.05][c1505] |
+| Flag names and rules visible to end users | Evaluate on the server; treat anything sent to a browser as public | |
+| Any Pod reads or feeds the flag service | Default-deny NetworkPolicy with named allows | [02.06][c0206] |
+| A provider key leaks (hosted or Flagsmith) | ExternalSecret and a secret reference, never a literal | [15.05][c1505] |
+| A flag nobody owns keeps a dead branch alive | Owner and removal date, checked by a build (step 8) | [15.09][c1509] |
 
 ## Diagrams
 
-### Diagram A: deploy vs release, the four use cases (Mermaid)
+### Diagram A: deploy and release (Mermaid)
 
 ```mermaid
 flowchart TB
-    subgraph "WITHOUT FLAGS"
-      d1["Deploy code v1.5.1"] --> r1["RELEASE IS DEPLOY<br/>(every user gets new behaviour)"]
+    subgraph without["Without flags"]
+      d1["Deploy v2"] --> r1["Released to all<br/>deploy is the release"]
     end
-    subgraph "WITH FLAGS"
-      d2["Deploy code v1.5.1<br/>(flag OFF; new code dark)"]
-      f1["Flip flag: internal=true"]
-      f2["Flip flag: beta_tenants=true"]
-      f3["Flip flag: percentage_split_10=true"]
-      f4["Flip flag: default=true (100%)"]
-      d2 --> f1 --> f2 --> f3 --> f4
-    end
-    subgraph "KILL SWITCH"
-      live["Feature live at 100%"]
-      bad["Regression detected"]
-      kill["Flip kill switch OFF<br/>(< 60s)"]
-      fix["Forward fix"]
-      live --> bad --> kill --> fix
+    subgraph with["With flags"]
+      d2["Deploy v2<br/>flag off, new path dark"] --> t["One tenant"]
+      t --> p5["5 percent of users"]
+      p5 --> p25["25 percent"]
+      p25 --> all["Everyone"]
+      all --> rm["Remove the flag"]
     end
 ```
 
-### Diagram B: when which flag use-case (ASCII)
+### Diagram B: how a change reaches a request (Mermaid)
 
-```text
-USE CASE                  PURPOSE                                    LIFETIME
-─────────────────         ────────────────────────────────────────   ──────────
-Dark launch               Decouple deploy from release               weeks
-                          New feature ships dark, ramps to 100%
-─────────────────         ────────────────────────────────────────   ──────────
-Canary by cohort          Catch enterprise / long-tail bugs that     days-weeks
-                          % canary misses                            (per release)
-─────────────────         ────────────────────────────────────────   ──────────
-A/B experiment            Measure variant performance; pick winner   days
-                          based on data                              (time-boxed)
-─────────────────         ────────────────────────────────────────   ──────────
-Kill switch               Emergency disable in < 60 seconds          permanent
-                          Default ON; flip OFF when needed
-
-LIFETIME RULE:
-  Dark launch + A/B → REMOVE within 30 days of completion
-  Canary by cohort → REMOVE per release
-  Kill switch      → KEEP indefinitely (re-evaluate annually)
+```mermaid
+sequenceDiagram
+    participant git as Git and CI
+    participant api as API server
+    participant kubelet as kubelet
+    participant flagd as flagd Pod
+    participant app as books Pod
+    git->>api: apply the flags ConfigMap
+    kubelet->>api: next sync of the flagd Pod
+    kubelet->>flagd: new file in the volume
+    flagd->>app: new rules on the sync stream
+    app->>app: next request evaluates them
 ```
 
-### Diagram C: flag flip vs rollback decision (Mermaid)
+### Diagram C: undoing a bad change (Mermaid)
 
 ```mermaid
 flowchart TD
-    sym["Customer-visible regression"]
-    flag{"Is the regression behind<br/>a flag-gated path?"}
-    flag_flip["FLAG FLIP<br/>(< 60s; no PR)<br/>The fastest mitigation"]
-    rb{"Did a deploy land<br/>in the last 30 min?"}
-    rb_yes["ROLLBACK<br/>(see ch.07)<br/>The surgical mitigation"]
-    investigate["Open the alert runbook;<br/>this is not a release-time event"]
-
-    sym --> flag
-    flag -->|"yes — flip"| flag_flip
-    flag -->|"no — check deploy"| rb
-    rb -->|"yes — rollback"| rb_yes
-    rb -->|"no"| investigate
-
-    flag_flip -.->|"follow-up: forward fix"| forward["Forward fix<br/>in next sprint"]
-    rb_yes -.->|"follow-up: forward fix"| forward
+    sym["Users see errors"] --> flag{"Is the bad path<br/>behind a flag?"}
+    flag -->|"yes"| off["Switch the flag off<br/>then hurry the delivery"]
+    flag -->|"no"| rb{"Did a deploy<br/>just land?"}
+    rb -->|"yes"| undo["Roll back<br/>see 15.07"]
+    rb -->|"no"| inc["Incident process<br/>see 15.10"]
+    off --> fix["Fix forward"]
+    undo --> fix
 ```
 
 ## Hands-on with the Bookstore Platform
 
-> **Not run.** These steps target the Bookstore Platform's cloud
-> cluster. They were not run for this guide, and nothing here was
-> applied to a cluster. Treat them as reference. Output marked
-> illustrative is not captured output. The values file was rendered with
-> `helm template` and scanned with Trivy. The namespace file passed a
-> client-side dry run.
+**Run it with its script.** The blocks below show what
+[labs/15-08.sh][script] runs, so do not paste them as they stand. From the
+repository root, with a kind cluster as your current context:
 
-We install Flagsmith, create the flags, wire the catalog Go service via
-OpenFeature, and exercise the four use cases. The order: (1)
-prerequisites; (2) install Flagsmith via Helm; (3) create the flags;
-(4) wire the catalog SDK; (5) exercise dark launch, kill switch, A/B.
-
-### 0. Prerequisites: Flagsmith chart, Vault secrets, the Go service
-
-```sh
-# The platform-base path has installed (Part 15 ch.05):
-#  - Vault + ESO
-#  - CNPG (Flagsmith's Postgres lives here)
-#  - kube-prometheus-stack
-kubectl -n external-secrets get pods
-kubectl -n cnpg-system get pods
-kubectl -n monitoring get pods
-
-# The Flagsmith Helm values are at:
-ls examples/bookstore-platform/feature-flags/flagsmith-helm-values.yaml
+```bash
+bash full-guide/examples/security-lab/labs/15-08.sh
 ```
 
-### 1. Install Flagsmith
+It needs `docker`, `kind`, `kubectl`, `jq`, `curl` and `python3`, downloads Go
+and `promtool` at pinned releases and checks their SHA-256, builds two local
+images, uses the namespace `p15-08-flags` and removes it on exit. It refuses a
+remote Docker engine and any context that does not start with `kind-`.
+`LAB_ONLY="3 4"` runs the set-up and those steps only.
 
-The namespace file creates the restricted namespace, the LimitRange, the
-ServiceAccounts and the NetworkPolicies. The ExternalSecret then puts the
-database URL and the Django key into that namespace. The values file pins
-the chart version and the image digests.
+In the output, `probe` is the lab's client, run inside the cluster
+(`kubectl exec deploy/driver -- flags probe`), `k` is
+`kubectl -n p15-08-flags`, and `same_for`, `errors_metric`, `ready` and `lint`
+are short functions in the script. The blocks come from the
+[recorded transcript][transcript] of one [run][run] on a GitHub-hosted runner.
+A line `# ...` marks lines left out. Compare times only within that run.
 
-```sh
-helm repo add flagsmith https://flagsmith.github.io/flagsmith-charts/
-helm repo update
+### Lab header
 
-# Namespace, LimitRange, ServiceAccounts and NetworkPolicies.
-kubectl apply -f examples/bookstore-platform/feature-flags/flagsmith-namespace.yaml
+- **Kubernetes v1.37.0** on kind v0.33.0, one node; kubectl v1.37.2.
+- **flagd v0.20.0** ([release][flagdrel]), pinned by digest.
+- **OpenFeature Go SDK 1.21.0** ([release][sdkrel]) with the **flagd provider
+  0.8.2** ([source][prov]).
+- **Go 1.26.12**, distroless `static-debian12` runtime; **promtool 3.17.0**.
+- Runner: 4 vCPU, about 16 GiB. The lab step took 32 minutes in the recorded
+  run. It was not recorded on a laptop or on arm64.
 
-# Provision the Postgres database (Bookstore Platform pattern: a
-# `Database` CR on the platform's CNPG cluster). The owner role must
-# already exist among the cluster's managed roles.
-kubectl apply -f - <<'EOF'
-apiVersion: postgresql.cnpg.io/v1
-kind: Database
-metadata: { name: flagsmith, namespace: cnpg-system }
-spec:
-  cluster: { name: bookstore-platform-cnpg-shared }
-  name: flagsmith
-  owner: flagsmith
-EOF
+The footprint with the lab deployed:
 
-# The flagsmith namespace reads Vault through its own namespaced store, never
-# a ClusterSecretStore (15.05). Create the vault-server-ca ConfigMap in this
-# namespace first, as 15.05 step 3 does. The policy is in
-# feature-flags/vault-flagsmith-read.hcl, and the platform admin writes it with
-# the stdin pattern from 15.05 step 2.
-kubectl apply -f - <<'EOF'
-apiVersion: external-secrets.io/v1
-kind: SecretStore
-metadata: { name: vault-flagsmith, namespace: flagsmith }
-spec:
-  provider:
-    vault:
-      server: "https://vault-active.vault.svc.cluster.local:8200"
-      path: "secret"
-      version: "v2"
-      caProvider: { type: ConfigMap, name: vault-server-ca, key: ca.crt }
-      auth:
-        kubernetes:
-          mountPath: kubernetes
-          role: flagsmith
-          serviceAccountRef:
-            name: flagsmith-api
-            audiences: [https://vault.bookstore-platform.example.com]
-EOF
-
-# ExternalSecret: the database URL and the Django secret key from Vault.
-kubectl apply -f - <<'EOF'
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata: { name: flagsmith-api-secrets, namespace: flagsmith }
-spec:
-  refreshInterval: 1h
-  secretStoreRef: { name: vault-flagsmith, kind: SecretStore }
-  target: { name: flagsmith-api-secrets, creationPolicy: Owner }
-  data:
-    - secretKey: DATABASE_URL
-      remoteRef: { key: feature-flags/flagsmith/database, property: url }
-    - secretKey: django-secret-key
-      remoteRef: { key: feature-flags/flagsmith/django, property: secret_key }
-EOF
-
-helm upgrade --install flagsmith flagsmith/flagsmith \
-  --version 0.85.0 \
-  --namespace flagsmith \
-  --values examples/bookstore-platform/feature-flags/flagsmith-helm-values.yaml \
-  --wait
-kubectl -n flagsmith get pods
+<!-- gate: output -->
+```text
+bookstore-control-plane 726.1MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=350
+full avg10=0.00 avg60=0.00 avg300=0.00 total=154
 ```
 
-### 2. Create the flags
+**What did not work the first time.**
 
-Port-forward the Flagsmith frontend, then sign in with an operator account
-from your password manager. Create the project and environment, and create
-the flags from `sample-flag-config.json`. The UI, Flagsmith's Terraform
-provider and the Admin API can all do this. The Flagsmith docs on updating
-flags list the API calls.
+- A Service named `flagd` makes Kubernetes inject
+  `FLAGD_PORT=tcp://...` into every Pod of the namespace
+  ([service links][svclinks]). flagd reads that variable as its own port and
+  exited with `invalid port value for 'port'` ([run][run-links]). The
+  manifests set `enableServiceLinks: false`.
+- A rollout of the service without a `preStop` pause left 1000 of 1000
+  requests unreachable right after `rollout status` returned
+  ([run][run-prestop]).
 
-```sh
-kubectl -n flagsmith port-forward svc/flagsmith-frontend 8080:8080
-# Open http://localhost:8080 and create the flags. Stop the
-# port-forward when done.
+### The program and its manifests
+
+The service is a Go module in [`examples/services/flags/`][src]: a book search
+with two engines in one binary. The old one matches the query as one substring.
+The new one matches each word in any order, and has a deliberate fault: a query
+with a digit in it fails. All flag reads are in [`rollout.go`][rollout]:
+
+```go
+// Engine picks the engine for one request. The default is false: a flag that
+// cannot be read never exposes the new code.
+func (f *Flags) Engine(ctx context.Context, r Request) Engine {
+	if f.client.Boolean(ctx, FlagNewEngine, false, r.evaluation()) {
+		return New
+	}
+	return Old
+}
 ```
 
-Keep `sample-flag-config.json` in git. Changes to the live flags go through
-a PR that updates it, so the export always matches the environment.
+`SearchEnabled` is the **kill switch**. Its default is `true`. The evaluation
+context carries an opaque user id, the tenant and the request id, and nothing
+else. A hook counts every evaluation as
+`feature_flag_evaluations_total{flag,variant,reason,error_code}`
+([`server.go`][server]). The application has to count: with the in-process
+provider the evaluation happens inside it, and flagd's own impression metrics
+cover only what flagd evaluates ([monitoring][flagdmon]).
 
-### 3. Wire the catalog Go service via OpenFeature
-
-The integration code is in
-`examples/bookstore-platform/feature-flags/catalog-go-sdk-integration.md`.
-Add the modules to the catalog service. The provider module is
-`providers/flagsmith`, and its Go package is in the `pkg` directory below it:
-
-```sh
-cd examples/bookstore-platform/app/catalog
-go get github.com/open-feature/go-sdk
-go get github.com/open-feature/go-sdk-contrib/providers/flagsmith
-go get github.com/Flagsmith/flagsmith-go-client/v3
-```
-
-The server-side environment key reaches the catalog through an ExternalSecret
-from a namespaced SecretStore in the catalog namespace. That store logs in
-with the `bookstore-platform-catalog-flagsmith` Vault role, bound to the
-`catalog` ServiceAccount, and the role's policy reads one path, shown in
-`feature-flags/vault-catalog-flagsmith-read.hcl`. Egress to Flagsmith is one
-allow in `feature-flags/catalog-flagsmith-egress.yaml`, added to the
-namespace's default-deny egress from 15.06. This is the same explicit-allow
-pattern as 02.06.
-
-```sh
-kubectl apply -f - <<'EOF'
-apiVersion: external-secrets.io/v1
-kind: SecretStore
-metadata: { name: vault-catalog-flagsmith, namespace: bookstore-platform-catalog }
-spec:
-  provider:
-    vault:
-      server: "https://vault-active.vault.svc.cluster.local:8200"
-      path: "secret"
-      version: "v2"
-      caProvider: { type: ConfigMap, name: vault-server-ca, key: ca.crt }
-      auth:
-        kubernetes:
-          mountPath: kubernetes
-          role: bookstore-platform-catalog-flagsmith
-          serviceAccountRef:
-            name: catalog
-            audiences: [https://vault.bookstore-platform.example.com]
-EOF
-
-kubectl apply -f - <<'EOF'
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata: { name: flagsmith-sdk, namespace: bookstore-platform-catalog }
-spec:
-  refreshInterval: 1h
-  secretStoreRef: { name: vault-catalog-flagsmith, kind: SecretStore }
-  target: { name: flagsmith-sdk, creationPolicy: Owner }
-  data:
-    - secretKey: FLAGSMITH_ENV_KEY
-      remoteRef: { key: bookstore-platform/catalog/flagsmith-sdk, property: server_side_environment_key }
-EOF
-```
-
-The catalog is a Rollout that Argo CD manages ([15.06](06-progressive-delivery-in-production.md)),
-so the wiring goes into its container spec through a pull request. `kubectl set env`
-changes the live object, which self-heal reverts, and the audit trail shows no
-review. Add these entries to the existing `env` list of the catalog Rollout:
+The namespace enforces `restricted`:
 
 ```yaml
-# In the catalog Rollout's containers[0].env (15.06), changed by pull request.
-env:
-  - name: FEATURE_FLAG_PROVIDER
-    value: flagsmith
-  - name: FLAGSMITH_API_URL
-    value: http://flagsmith-api.flagsmith.svc:8000/api/v1/
-  - name: FLAGSMITH_ENV_KEY
-    valueFrom:
-      secretKeyRef:
-        name: flagsmith-sdk
-        key: FLAGSMITH_ENV_KEY
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p15-08-flags
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.37
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: v1.37
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: v1.37
 ```
 
-### 4. Exercise dark launch: the `catalog_v2_search_engine` flag
+flagd reads one file from a mounted ConfigMap and serves it on several ports:
+8013 (evaluation), 8014 (health and metrics), 8015 (sync) and 8016 (OFREP, the
+OpenFeature HTTP protocol).
 
-The flag starts OFF for everyone, and the `internal_users` segment sees the
-new engine. Check the routing as an internal user and as an external user
-(illustrative output, not captured):
-
-```sh
-curl -sH "x-user-id: alice@bookstore-platform.example.com" \
-  https://api.bookstore-platform.example.com/v1/catalog/search?q=kubernetes \
-  | jq -r '.engine'
-# meilisearch_v1   (illustrative)
-
-curl -sH "x-user-id: bob@external.example.com" \
-  https://api.bookstore-platform.example.com/v1/catalog/search?q=kubernetes \
-  | jq -r '.engine'
-# legacy_postgres_ilike   (illustrative)
+```yaml
+apiVersion: v1
+kind: Service
+metadata: { name: flagd, namespace: p15-08-flags }
+spec:
+  selector: { app.kubernetes.io/name: flagd }
+  ports:
+    - { name: eval, port: 8013 }
+    - { name: management, port: 8014 }
+    - { name: sync, port: 8015 }
+    - { name: ofrep, port: 8016 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: flagd, namespace: p15-08-flags }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app.kubernetes.io/name: flagd } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: flagd, app.kubernetes.io/part-of: flag-service, role: flagd }
+    spec:
+      automountServiceAccountToken: false
+      # Without this, a Service named flagd gives every Pod in the namespace
+      # FLAGD_PORT=tcp://..., and flagd reads FLAGD_PORT as its own port.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: flagd
+          # flagd v0.20.0
+          image: ghcr.io/open-feature/flagd:v0.20.0@sha256:be9182385b650dbfed23502de60c3d6f0081cfa982ec0b25b59e82b13e7bcf61
+          args: ["start", "--uri", "file:/etc/flagd/flags.json", "--ofrep-port", "8016"]
+          ports: [{ containerPort: 8013 }, { containerPort: 8014 }, { containerPort: 8015 }, { containerPort: 8016 }]
+          # Not ready until it has read a flag file it accepts. Step 5 shows why
+          # this line matters.
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8014 }
+            periodSeconds: 2
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          volumeMounts:
+            - { name: flags, mountPath: /etc/flagd, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: flags
+          configMap: { name: flags }
+        - name: tmp
+          emptyDir: {}
 ```
 
-Ramp the segment rule in the Flagsmith UI: 10%, then 50%, then 100%. Hold
-each step while the SLOs of the new path stay green. Watch the split in
-Prometheus through the `prometheus-operated` service:
+The service starts with the **in-process** resolver: it receives the whole flag
+set over the sync stream and evaluates it itself. The other resolver, **rpc**,
+asks flagd for each answer ([provider README][provreadme]). Step 4 compares
+them. The lab derives the variants from this one manifest by changing its name
+and environment.
 
-```sh
-kubectl -n monitoring port-forward svc/prometheus-operated 9090:9090 &
-curl -sG http://localhost:9090/api/v1/query \
-  --data-urlencode 'query=sum by (engine) (rate(catalog_search_total[5m]))'
-kill %1
+```yaml
+apiVersion: v1
+kind: Service
+metadata: { name: books, namespace: p15-08-flags }
+spec:
+  selector: { app.kubernetes.io/name: books }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: books, namespace: p15-08-flags }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app.kubernetes.io/name: books } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: books, role: app }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: app
+          image: p15-08/flags:v1 # built by the lab and loaded into kind
+          imagePullPolicy: Never
+          args: ["serve"]
+          # Keep serving while the Service stops sending here.
+          lifecycle:
+            preStop:
+              sleep: { seconds: 3 }
+          env:
+            - { name: FLAGD_RESOLVER, value: "in-process" }
+            - { name: FLAGD_HOST, value: "flagd" }
+            - { name: FLAGD_PORT, value: "8015" }
+            # more
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            tcpSocket: { port: 8080 }
+            periodSeconds: 1
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}
 ```
 
-Remove the flag from the code after it has been at 100% for 30 days.
+Nothing may talk to anything without a policy. This matters for a flag service:
+the sync port hands the whole rule set, tenant names included, to whoever
+connects, and this lab configures no TLS or authentication on it.
 
-### 5. Exercise the kill switch: `kill_switch_checkout`
-
-The flag defaults to ON, so checkout works. Suppose the payment provider has
-an outage. Set `kill_switch_checkout` to disabled in the Flagsmith UI, post
-the flip to `#bookstore-platform-status` with the incident ID, and wait one
-refresh interval (60 seconds by default). Then check the route (illustrative
-output, not captured):
-
-```sh
-curl -si -X POST https://api.bookstore-platform.example.com/v1/checkout \
-  -H "x-user-id: bob@external.example.com" \
-  -d '{...cart...}' | head -1
-# HTTP/2 503   (illustrative)
+```yaml
+# Nothing talks to anything unless a policy below says so.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: default-deny, namespace: p15-08-flags }
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: dns, namespace: p15-08-flags }
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+---
+# The service may reach flagd (8013 evaluation, 8015 sync) and nothing else, and
+# only the driver may call it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: app, namespace: p15-08-flags }
+spec:
+  podSelector: { matchLabels: { role: app } }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { role: driver } } }]
+      ports: [{ port: 8080 }]
+  egress:
+    - to: [{ podSelector: { matchLabels: { role: flagd } } }]
+      ports: [{ port: 8013 }, { port: 8015 }]
+---
+# flagd calls nobody. The driver reads its management (8014) and OFREP (8016) ports.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: flagd, namespace: p15-08-flags }
+spec:
+  podSelector: { matchLabels: { role: flagd } }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { role: app } } }]
+      ports: [{ port: 8013 }, { port: 8015 }]
+    - from: [{ podSelector: { matchLabels: { role: driver } } }]
+      ports: [{ port: 8014 }, { port: 8016 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: driver, namespace: p15-08-flags }
+spec:
+  podSelector: { matchLabels: { role: driver } }
+  policyTypes: ["Egress"]
+  egress:
+    - to: [{ podSelector: { matchLabels: { role: app } } }]
+      ports: [{ port: 8080 }]
+    - to: [{ podSelector: { matchLabels: { role: flagd } } }]
+      ports: [{ port: 8014 }, { port: 8016 }]
 ```
 
-When the provider recovers, set the flag back to enabled and post that flip
-the same way. No deploy and no PR are involved.
+The `driver` Deployment that runs the client is in
+[`k8s/driver.yaml`][driver].
 
-### 6. Exercise A/B: the recommendations model
+### Step 1: ship it switched off
 
-The `recommendations_ab_test_model_v3` flag is a multivariate flag with three
-variants: v2 (current), v3 (new) and control (no recommendations). Set the
-split in the Flagsmith UI. Real traffic assigns the variants, so the chapter
-does not generate load against the live API. Compare click-through rate per
-variant over a window long enough to decide, using the platform's metric
-names (illustrative). Start the Prometheus port-forward from step 4 again
-first, because `kill %1` ended it:
+**Prediction:** the new engine is in the binary and no request reaches it.
 
-```sh
-curl -sG http://localhost:9090/api/v1/query \
-  --data-urlencode 'query=sum by (variant) (rate(recommendation_click_total[14d])) / sum by (variant) (rate(recommendation_impression_total[14d]))'
+<!-- gate: output -->
+```text
+$ cat "$SRC/flags.json"
+{
+  "$schema": "https://flagd.dev/schema/v0/flags.json",
+  "flags": {
+    "search-new-engine": {
+      "state": "ENABLED",
+      "variants": { "on": true, "off": false },
+      "defaultVariant": "off",
+      "metadata": {
+        "owner": "team-search",
+        "purpose": "Roll out the indexed search engine in place of the substring scan.",
+        "remove_by": "2027-03-31"
+      }
+    },
+    "search-enabled": {
+      "state": "ENABLED",
+      "variants": { "on": true, "off": false },
+      "defaultVariant": "on",
+      "metadata": {
+        "owner": "team-search",
+        "purpose": "Kill switch: turn book search off when it harms the rest of the shop.",
+        "remove_by": "2027-12-31"
+      }
+    }
+  }
+}
+
+$ probe count -users 1000
+users=1000 old=1000
+
+$ probe metrics -url http://books:8080 | grep evaluations
+feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="STATIC",variant="on"} 1000
+feature_flag_evaluations_total{error_code="",flag="search-new-engine",reason="STATIC",variant="off"} 1000
 ```
 
-After two weeks, declare the winner, ramp it to 100%, and remove the flag.
+1,000 users, all on the old engine. The flag's `metadata` is where owner,
+purpose and removal date live, and flagd returns it with each evaluation
+([flag definitions][flagdef]).
 
-### 7. The stale-flag review (weekly)
+#### Step 1b: who may change a flag
 
-Each week, list the flags that have been at 100% for more than 30 days,
-using the Flagsmith UI and each flag's change history. The chapter does not
-ship an audit script. A script that reads the Flagsmith API needs its
-endpoints and token handling checked against the Flagsmith version you run.
-For each stale flag, open a PR that deletes the `if flags.Bool(...)` branch
-and the flag in Flagsmith.
+Whoever can write this ConfigMap can change what runs in production, with no
+image, no rollout and no admission check on the code. So the right is narrow:
+
+<!-- gate: output -->
+```text
+$ cat "$K8S/flag-editor-rbac.yaml"
+kubectl apply -f "$K8S/flag-editor-rbac.yaml"
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: flag-editor, namespace: p15-08-flags }
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: flag-editor, namespace: p15-08-flags }
+rules:
+  # One ConfigMap by name. No create, no list, no other object.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["flags"]
+    verbs: ["get", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: flag-editor, namespace: p15-08-flags }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: flag-editor }
+subjects: [{ kind: ServiceAccount, name: flag-editor, namespace: p15-08-flags }]
+serviceaccount/flag-editor created
+role.rbac.authorization.k8s.io/flag-editor created
+rolebinding.rbac.authorization.k8s.io/flag-editor created
+
+$ for who in flag-editor default; do printf '%s may patch configmap/flags: ' "$who"; k auth can-i patch configmap/flags --as="system:serviceaccount:$NS:$who"; done
+flag-editor may patch configmap/flags: yes
+default may patch configmap/flags: no
+
+$ printf 'flag-editor may patch another ConfigMap: '; k auth can-i patch configmap/other --as="system:serviceaccount:$NS:flag-editor"
+flag-editor may patch another ConfigMap: no
+```
+
+`resourceNames` limits `get`, `update` and `patch` to one object. It cannot
+limit `create` ([RBAC][rbac]), so the Role grants none. In production, people
+change flags through a **pull request** to the file, a pipeline applies it, and
+only the pipeline's identity holds this Role. The API server's audit log
+records who changed an object ([audit][audit]). The lab did not configure it.
+
+### Step 2: one tenant, then a percentage
+
+**Prediction:** a tenant rule moves one tenant. A 5 percent rule moves about 500
+of 10,000 users, and each stays where it landed.
+
+<!-- gate: output -->
+```text
+$ jq -c '.flags["search-new-engine"].targeting' current.json
+probe count -users 1000 -tenant acme
+probe count -users 1000 -tenant globex
+{"if":[{"==":[{"var":"tenant"},"acme"]},"on","off"]}
+users=1000 new=1000
+users=1000 old=1000
+```
+
+Now 5 percent. `fractional` is flagd's percentage operator
+([reference][frac]).
+
+<!-- gate: output -->
+```text
+$ jq -c '.flags["search-new-engine"].targeting' current.json
+probe count -users 10000
+probe count -users 10000 -list > five.txt; wc -l < five.txt
+{"fractional":[["on",5],["off",95]]}
+users=10000 old=9474 new=526
+526
+
+$ probe same -user user-00035 -n 12
+probe same -user user-00000 -n 12
+user-00035, 12 requests: new new new new new new new new new new new new
+user-00000, 12 requests: old old old old old old old old old old old old
+```
+
+526 of 10,000, not 500: it is a hash, not a quota. The user who was in got the
+new engine 12 times out of 12, and the user who was out got the old one 12
+times.
+
+#### Step 2c: broken on purpose, bucketing by request id
+
+<!-- gate: output -->
+```text
+$ jq -c '.flags["search-new-engine"].targeting' current.json
+probe count -users 10000
+probe same -user user-00035 -n 100
+{"fractional":[{"var":"requestId"},["on",5],["off",95]]}
+users=10000 old=9503 new=497
+user-00035, 100 requests: old old old old old old old old old old old old old old old old old old old old old old old old old old old old old new old old old old old old old old old old old old old old new old old old old old old new old new old old old old old old old old old old old old old old old old old old old old old old old old old old old old old old old old old new old old new old old old old old old old old old
+```
+
+The totals still look right: 497 of 10,000. The same user now flips between
+engines. A dashboard of proportions would not show this. Hash something that
+stays the same for the person: a user id, or a tenant id if a whole company
+must see one behaviour.
+
+#### Step 2d: from 5 to 25 percent
+
+<!-- gate: output -->
+```text
+$ probe count -users 10000 -list > quarter.txt; wc -l < quarter.txt
+printf 'in at 5 percent and not at 25: '; comm -23 five.txt quarter.txt | wc -l
+2551
+in at 5 percent and not at 25: 0
+```
+
+Nobody who had the new engine at 5 percent lost it at 25. With no explicit
+expression flagd hashes the flag key with the targeting key (murmur3), and a
+larger share of the same variant keeps the earlier bucket ([reference][frac]).
+
+#### Step 2e: broken on purpose, the variants swapped
+
+<!-- gate: output -->
+```text
+$ probe count -users 10000 -list > swapped.txt; wc -l < swapped.txt
+printf 'in at 5 percent and still in: '; comm -12 five.txt swapped.txt | wc -l
+2450
+in at 5 percent and still in: 0
+```
+
+Still 25 percent, written as `off` 75 then `on` 25, and **none** of the first
+group is left in. The buckets are laid out in the order of the variants. A
+reorder in a tidy-up pull request moves users. So can an upgrade: flagd changed
+its hashing in v0.18.0, and its documentation says to upgrade flagd and all
+providers together ([reference][frac], [changelog][corelog]).
+
+### Step 3: how long a change takes
+
+**Prediction:** up to about two minutes, mostly in the kubelet. Kubernetes
+documents that a mounted ConfigMap can lag by the kubelet's sync period plus
+its ConfigMap cache time, one minute each by default
+([ConfigMap updates][cmupdate]).
+
+<!-- gate: output -->
+```text
+run 1: file changed in the flagd Pod after 57.2s, SDK had the new rules after 57.2s, first new answer after 57.3s
+run 2: file changed in the flagd Pod after 54.8s, SDK had the new rules after 54.8s, first old answer after 54.8s
+run 3: file changed in the flagd Pod after 67.7s, SDK had the new rules after 67.7s, first new answer after 67.8s
+run 4: file changed in the flagd Pod after 36.7s, SDK had the new rules after 36.7s, first old answer after 36.7s
+run 5: file changed in the flagd Pod after 65.8s, SDK had the new rules after 65.8s, first new answer after 65.8s
+```
+
+Five runs, 36.7 to 67.8 s from `kubectl apply` to the first changed answer.
+The middle two columns show where it goes: the file reaches the flagd Pod after
+almost all of that time, and the SDK has the rules within a tenth of a second
+of the file. **The delay is the volume refresh.**
+
+The same documentation page says an annotation change on the Pod triggers an
+immediate refresh. So right after the apply, annotate the flagd Pod:
+
+<!-- gate: output -->
+```text
+run 1: file changed in the flagd Pod after 0.3s, SDK had the new rules after 0.3s, first old answer after 0.4s
+run 2: file changed in the flagd Pod after 0.3s, SDK had the new rules after 0.3s, first new answer after 0.4s
+run 3: file changed in the flagd Pod after 0.4s, SDK had the new rules after 0.4s, first old answer after 0.4s
+```
+
+0.4 s in three runs. The annotation needs a right that the flag editor Role
+does not have. `patch` on Pods can also change a running Pod's image
+([Pod updates][podupdate]), so give it to the pipeline, in the flag service's
+own namespace, and not to every flag editor.
+
+#### Step 3c: broken on purpose, a subPath mount
+
+A second flagd mounts the same file with `subPath`:
+
+<!-- gate: output -->
+```text
+Git and the ConfigMap are at revision 18.
+{"value":true,"key":"search-new-engine","reason":"TARGETING_MATCH","variant":"on","metadata":{"owner":"team-search","purpose":"Roll out the indexed search engine in place of the substring scan.","remove_by":"2027-03-31","revision":"18"}}
+{"value":false,"key":"search-new-engine","reason":"STATIC","variant":"off","metadata":{"owner":"team-search","purpose":"Roll out the indexed search engine in place of the substring scan.","remove_by":"2027-03-31","revision":"1"}}
+```
+
+The normal flagd is at revision 18. The `subPath` one still serves revision 1,
+the file it started with, and it stays healthy while doing it. A `subPath`
+ConfigMap mount receives no updates ([ConfigMaps][cm]). Mount the directory.
+
+These times are for a ConfigMap read by one flagd. A GitOps tool adds its own
+sync delay before the apply, which was not measured. A provider that polls adds
+its polling interval.
+
+### Step 4: the flag service is down
+
+**Prediction:** running Pods keep their last values, and new Pods get the code
+defaults. The first half turns out to depend on the resolver.
+
+The flag service is a dependency with its own outages. PostHog's flag
+evaluation service failed repeatedly between 21 and 30 October 2025, mostly
+from node CPU pressure ([post-mortem][posthog]).
+
+#### Step 4a: down while the service runs
+
+The new engine is on for everyone. `books` is in-process and `books-rpc` uses
+the rpc resolver. Scale flagd to zero:
+
+<!-- gate: output -->
+```text
+$ same_for books books-rpc
+k scale deploy/flagd --replicas=0
+sleep 20
+same_for books books-rpc
+books:         user-00001, 6 requests: new new new new new new
+books-rpc:     user-00001, 6 requests: new new new new new new
+deployment.apps/flagd scaled
+books:         user-00001, 6 requests: new new new new new new
+books-rpc:     user-00001, 6 requests: old old old old old old
+# ...
+feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="CACHED",variant="on"} 5
+feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="STATIC",variant="on"} 1
+feature_flag_evaluations_total{error_code="",flag="search-new-engine",reason="TARGETING_MATCH",variant="on"} 6
+feature_flag_evaluations_total{error_code="GENERAL",flag="search-enabled",reason="ERROR",variant=""} 6
+feature_flag_evaluations_total{error_code="GENERAL",flag="search-new-engine",reason="ERROR",variant=""} 6
+2027/01/01 20:37:55.198061 flags: PROVIDER_READY Provider initialization successful []
+2027/01/01 20:37:57.633316 flags: PROVIDER_STALE connection error []
+2027/01/01 20:38:07.632423 flags: PROVIDER_ERROR grace period expired []
+2027/01/01 20:37:57.627523 flags: PROVIDER_STALE connection error []
+2027/01/01 20:38:07.627642 flags: PROVIDER_ERROR provider error []
+2027/01/01 20:38:22.633272 flags: PROVIDER_STALE connection error []
+```
+
+`books` did not change. It holds the rules it received: after the disconnect it
+reports `STALE`, then `ERROR`, and keeps evaluating them
+([in-process service][provinproc]). `books-rpc` fell back to the code default,
+**the old engine**, with `reason="ERROR"` for both flags. The rpc resolver
+caches only answers whose reason is `STATIC`, and clears that cache when a
+10 second grace period after a disconnect ends ([rpc service][provrpc]). The
+targeted flag was never cacheable, and the other lost its cache.
+
+#### Step 4b: the program starts while it is down
+
+Three Deployments restart or start now. `books` starts serving at once and
+takes the flags when they arrive. `books-startup` **waits for its flags** before
+it listens. `books-kill` has the kill switch's default set to `false`.
+
+<!-- gate: output -->
+```text
+$ k rollout restart deploy/books >/dev/null; ready books books-kill
+sleep 25
+k get pods -l 'app.kubernetes.io/name in (books,books-startup,books-kill)'
+NAME                             READY   STATUS             RESTARTS      AGE
+books-6f775b67dc-9bg7v           1/1     Running            0             26s
+books-kill-6fb8fb95d-lpgj7       1/1     Running            0             26s
+books-startup-748db464b5-zt4gr   0/1     CrashLoopBackOff   2 (12s ago)   26s
+
+$ k logs deploy/books-startup --previous 2>/dev/null | grep -v '^[{[:space:]]' | tail -3
+2027/01/01 20:38:38.137395 flags: PROVIDER_ERROR Provider initialization failed: provider initialization deadline exceeded (500ms) []
+2027/01/01 20:38:38.137689 flag provider: failed to initialize default provider "flagd": provider initialization deadline exceeded (500ms)
+
+$ same_for books books-kill
+probe metrics -url http://books:8080 | grep evaluations
+books:         user-00001, 6 requests: old old old old old old
+books-kill:    user-00001, 6 requests: off off off off off off
+feature_flag_evaluations_total{error_code="FLAG_NOT_FOUND",flag="search-enabled",reason="ERROR",variant=""} 6
+feature_flag_evaluations_total{error_code="FLAG_NOT_FOUND",flag="search-new-engine",reason="ERROR",variant=""} 6
+```
+
+- `books-startup` crash-loops: the wait gives up after 500 ms and the program
+  exits. **The flag service can now take the product down.** Every restart,
+  scale-up and node drain during the outage loses a Pod. How long to wait on a
+  dependency is the subject of
+  [20.01][c2001].
+- `books` serves, on the old engine. Users who had the new one lost it: this
+  Pod never received the rules.
+- `books-kill` answers `off`. A kill switch whose default is "off" switches
+  search off because the **flag** service is down.
+
+The error code in this Pod is `FLAG_NOT_FOUND`, so do not look only for a
+"provider down" code.
+
+#### Step 4c: it comes back
+
+<!-- gate: output -->
+```text
+books answered from the new engine again 2.0s after flagd was scaled up
+```
+
+No restart was needed. The provider reconnected on its own.
+
+#### Step 4d: a kill switch, then an outage
+
+Search is now switched **off** by its kill switch, both services agree, and
+flagd goes away.
+
+<!-- gate: output -->
+```text
+$ same_for books books-rpc
+k scale deploy/flagd --replicas=0
+sleep 25
+same_for books books-rpc
+k get pods -l app.kubernetes.io/name=flagd
+sleep 60
+same_for books books-rpc
+books:         user-00001, 6 requests: off off off off off off
+books-rpc:     user-00001, 6 requests: off off off off off off
+deployment.apps/flagd scaled
+books:         user-00001, 6 requests: off off off off off off
+books-rpc:     user-00001, 6 requests: old old old old old old
+No resources found in p15-08-flags namespace.
+books:         user-00001, 6 requests: off off off off off off
+books-rpc:     user-00001, 6 requests: old old old old old old
+
+$ k logs deploy/books-rpc | grep 'flags:'
+probe metrics -url http://books-rpc:8080 | grep 'evaluations.*search-enabled'
+2027/01/01 20:38:55.845234 flags: PROVIDER_ERROR Provider initialization failed: provider initialization deadline exceeded (500ms) []
+2027/01/01 20:38:56.378693 flags: PROVIDER_READY  []
+2027/01/01 20:39:05.036877 flags: PROVIDER_STALE connection error []
+2027/01/01 20:39:15.037261 flags: PROVIDER_ERROR grace period expired []
+feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="CACHED",variant="off"} 6
+feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="STATIC",variant="off"} 1
+feature_flag_evaluations_total{error_code="GENERAL",flag="search-enabled",reason="ERROR",variant=""} 12
+```
+
+`books` stayed off. `books-rpc` **switched search back on**: its cached `off`
+was cleared, the evaluation failed, and the code default of the kill switch is
+`true`. A second fault undid an incident mitigation. No request failed; only
+the evaluation error metric records it.
+
+This is not a stable behaviour. In three earlier runs of the same step, the rpc
+service still answered from its cached `off` after 25 or 85 seconds and logged
+no disconnect (runs [1][run-k1], [2][run-k2], [3][run-k3]). Why the provider
+sometimes does not notice was not established. Do not rely on either outcome.
+
+What to take from step 4:
+
+- Prefer **in-process** evaluation when a value must survive an outage.
+- Do not make startup wait for flags. Start, serve the defaults and take the
+  rules when they arrive.
+- An in-process Pod that starts during an outage still has only defaults, so a
+  killed feature runs in it. If it must never run again, take it out with a
+  release after the switch.
+- A default that fails open keeps the product up and can undo a kill. One that
+  fails closed does the reverse. Choose per flag, and write down why.
+
+### Step 5: bad values and a broken file
+
+**Prediction:** a wrong value gives the default and an error reason. A broken
+file is the question.
+
+#### Step 5a and 5b: a wrong type, a missing variant
+
+First the variants become the strings `"yes"` and `"no"`, then a rule returns a
+variant named `onn`.
+
+<!-- gate: output -->
+```text
+$ probe same
+errors_metric
+user-00001, 12 requests: old old old old old old old old old old old old
+feature_flag_evaluations_total{error_code="TYPE_MISMATCH",flag="search-new-engine",reason="ERROR",variant="on"} 12
+
+revert applied; first answer from the new engine after 67.4s
+# ...
+$ probe same
+errors_metric
+user-00001, 12 requests: old old old old old old old old old old old old
+feature_flag_evaluations_total{error_code="GENERAL",flag="search-new-engine",reason="ERROR",variant=""} 12
+feature_flag_evaluations_total{error_code="TYPE_MISMATCH",flag="search-new-engine",reason="ERROR",variant="on"} 679
+
+revert applied; first answer from the new engine after 57.1s
+```
+
+Both times every request went to the old engine and succeeded. The only sign is
+`reason="ERROR"` with `TYPE_MISMATCH` or `GENERAL`. The 679 in the second block
+is the first fault's counter, which only grows, including while its revert was
+on the way. Each revert took about a minute (67.4 and 57.1 s), because a revert
+is one more ConfigMap change.
+
+#### Step 5c: a broken file
+
+<!-- gate: output -->
+```text
+$ k logs deploy/flagd | grep 'error setting state' | tail -1 | cut -c1-200
+probe same
+probe metrics -url http://books:8080 | grep -c 'reason="ERROR"'
+probe metrics -url http://flagd:8014 | grep -o '^feature_flag_flagd_sync[a-z_]*' | sort -u
+k get pods -l app.kubernetes.io/name=flagd
+2027-01-01T20:43:59.434Z    error   runtime/runtime.go:141  error setting state: failed to unmarshal JSON string: unexpected EOF    {"component": "runtime"}
+user-00001, 12 requests: new new new new new new new new new new new new
+0
+feature_flag_flagd_sync_client_flag_config_last_received_timestamp_seconds
+feature_flag_flagd_sync_client_flag_config_received_total
+feature_flag_flagd_sync_server_active_streams
+feature_flag_flagd_sync_server_stream_duration_seconds_bucket
+feature_flag_flagd_sync_server_stream_duration_seconds_count
+feature_flag_flagd_sync_server_stream_duration_seconds_sum
+NAME                     READY   STATUS    RESTARTS   AGE
+flagd-66f6c98896-v7r67   1/1     Running   0          3m19s
+```
+
+flagd logs one error and **keeps the flags it had**. It rejects a payload it
+cannot parse, or one whose `defaultVariant` is not a variant; schema violations
+are only warned ([evaluator][flagjson]). So users see nothing, the application
+has no error to count, and none of the sync metrics listed is a rejection
+counter. The Pod is `Running` and ready. The file in Git and the flags being
+served now differ, and the next person to "switch it off" in that file changes
+nothing. Parse and check the file before it is applied (step 8), and alert on
+the log line.
+
+#### Step 5d and 5e: flagd restarts with the broken file
+
+<!-- gate: output -->
+```text
+$ k delete pod -l app.kubernetes.io/name=flagd --wait=true
+sleep 20
+k get pods -l app.kubernetes.io/name=flagd
+probe same
+pod "flagd-66f6c98896-v7r67" deleted from p15-08-flags namespace
+NAME                     READY   STATUS    RESTARTS   AGE
+flagd-66f6c98896-kpk2d   0/1     Running   0          22s
+user-00001, 12 requests: new new new new new new new new new new new new
+```
+
+The new flagd Pod has nothing it accepts, so `/readyz` fails and it stays
+`0/1`. The service gets no endpoint for it, and the running `books` Pod keeps
+its old rules. Now the same without the readiness probe:
+
+<!-- gate: output -->
+```text
+$ k patch deploy/flagd --type=json -p '[{"op":"remove","path":"/spec/template/spec/containers/0/readinessProbe"}]'
+ready flagd; sleep 20
+probe same
+errors_metric
+deployment.apps/flagd patched
+user-00001, 12 requests: old old old old old old old old old old old old
+feature_flag_evaluations_total{error_code="FLAG_NOT_FOUND",flag="search-new-engine",reason="ERROR",variant=""} 12
+
+revert applied; first answer from the new engine after 48.3s
+```
+
+The empty flagd counted as ready, `books` connected to it and received **no
+flags**, and every flag dropped to its code default, here `FLAG_NOT_FOUND`.
+Three lines of probe are the difference between "nothing happens" and "every
+flag resets". The probe has a price: with one replica, a flagd that cannot load
+its file serves nobody, and a Pod that starts then gets defaults (step 4b).
+
+#### Step 5f: the alert
+
+<!-- gate: output -->
+```text
+$ cat "$SRC/alerts.yaml"
+(cd "$SRC" && promtool check rules alerts.yaml && promtool test rules alerts_test.yaml)
+groups:
+  - name: feature-flags
+    rules:
+      # A flag that cannot be read gives the code's default without failing any
+      # request, so nothing else will say so. A wrong type, a missing variant, a
+      # deleted flag and a provider with no flags all end in reason ERROR.
+      - alert: FlagEvaluationErrors
+        expr: sum by (flag, error_code) (rate(feature_flag_evaluations_total{reason="ERROR"}[5m])) > 0
+        for: 2m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.flag }} is answering with the code default ({{ $labels.error_code }})"
+Checking alerts.yaml
+  SUCCESS: 1 rules found
+
+Processing test file: alerts_test.yaml
+  SUCCESS
+```
+
+This is the signal for wrong types, missing variants, deleted flags and a
+provider with no flags. It is a ticket, not a page: requests are succeeding.
+Raise it to a page for a flag where the default itself does harm. It does not
+see step 5c. The rule passed `promtool`'s unit test; it was not seen firing in a
+live Prometheus.
+
+### Step 6: a fault, then switch off or roll back
+
+**Prediction:** the flag is much faster than a rollback.
+
+Half the users are on the new engine, and some queries contain a number.
+
+<!-- gate: output -->
+```text
+$ probe load -for 10s
+probe metrics -url http://books:8080 | grep -E '^books_search|search-new-engine'
+requests=1000 old=494 new=408 new-error=98
+books_search_total{engine="new",outcome="error"} 98
+books_search_total{engine="new",outcome="ok"} 408
+books_search_total{engine="old",outcome="ok"} 494
+feature_flag_evaluations_total{error_code="",flag="search-new-engine",reason="TARGETING_MATCH",variant="off"} 494
+feature_flag_evaluations_total{error_code="",flag="search-new-engine",reason="TARGETING_MATCH",variant="on"} 506
+```
+
+Errors are labelled by engine, and only `new` has them: 98 of 1,000 requests.
+Label your business metrics with the variant that served the request. Without
+that label, this is an error rate of about 10 percent with no named cause.
+
+Now switch the flag off and time the last failed request, with 2 replicas:
+
+<!-- gate: output -->
+```text
+run 1, flag: last failed request 53.9s after the command
+run 2, flag: last failed request 49.3s after the command
+run 3, flag: last failed request 72.5s after the command
+run 4, flag: last failed request 38.3s after the command
+run 5, flag: last failed request 18.2s after the command
+# ...
+run 1, flag-nudged: last failed request 5.3s after the command
+run 2, flag-nudged: last failed request 0.3s after the command
+run 3, flag-nudged: last failed request 0.4s after the command
+```
+
+Then release the same fault **without** a flag (image v2, the new engine
+always) and remove it with `kubectl rollout undo`:
+
+<!-- gate: output -->
+```text
+run 1, undo: last failed request 11.1s after the command
+run 2, undo: last failed request 2.6s after the command
+run 3, undo: last failed request 2.6s after the command
+run 4, undo: last failed request 2.7s after the command
+run 5, undo: last failed request 2.7s after the command
+```
+
+| Way back | Runs | Last failed request after the command |
+|---|---|---|
+| Flag off, ConfigMap only | 5 | 18.2 to 72.5 s |
+| Flag off, then annotate the flagd Pod | 3 | 0.3 to 5.3 s |
+| `kubectl rollout undo` | 5 | 2.6 to 11.1 s |
+
+**The prediction was wrong.** A flag delivered through a mounted ConfigMap was
+slower than a rollback here. The flag was fastest only with the annotation.
+The rollback had easy conditions: one node, both images already on it, two
+small replicas. With image pulls, slow starts or many replicas it takes longer,
+while a flag change restarts none of the application's Pods. Measure both on
+your cluster before an incident chooses for you.
+
+What the flag did keep: the other changes in the release stayed, no Pod was
+restarted, and the half of the users on the old engine were never touched.
+
+### Step 7: one request, one answer
+
+A request here does two things: find titles, then rank them, 200 ms apart. Both
+depend on the engine. One build reads the flag once; the other reads it at each
+stage. The flag flips six times during the load.
+
+<!-- gate: output -->
+```text
+read once:  requests=4500 old=3061 new=1153 new-error=286
+read twice: requests=4500 old=3002 new=1106 mixed=106 new-error=286
+```
+
+Reading twice served 106 requests **found by one engine and ranked by the
+other**, a result neither version of the code was written to produce. With real
+data that can be a row written in the new format and read in the old. Read a
+flag **once per request**, pass the value down, and pass it in the message if
+the work continues in another service. For data whose format depends on a flag,
+use the expand and contract order of
+[15.07](07-rollback-playbook.md); a flag does not make old rows readable.
+
+### Step 8: flags checked by the build
+
+[`flaglint`][lint] reads the flag file and, with `go/ast`, the Go code. It
+finds flag reads by method name and arguments, so a flag key has to be a
+constant or a literal. The flags in Git pass:
+
+<!-- gate: output -->
+```text
+$ lint . flags.json
+flaglint: ok
+exit=0
+
+$ lint . flags.json -today 2027-06-01
+search-new-engine: remove_by 2027-03-31 has passed
+exit status 1
+exit=1
+```
+
+The second command asks what the same files would say on 1 June 2027: one flag
+is past its date. Then four broken files:
+
+<!-- gate: output -->
+```text
+$ lint . "$work/no-owner.json"
+search-new-engine: no owner
+search-new-engine: no purpose
+exit status 1
+exit=1
+
+$ lint . "$work/missing.json"
+search-enabled: the code reads it and the file lacks it
+exit status 1
+exit=1
+
+$ lint . "$work/unused.json"
+old-banner: no code reads it
+exit status 1
+exit=1
+
+$ lint . "$work/wrong-type.json"
+search-new-engine: variant "off" is not a boolean
+search-new-engine: variant "on" is not a boolean
+exit status 1
+exit=1
+```
+
+Run it on every pull request that touches the flags or the code, and on a
+schedule, because a date passes without a commit. It reads Go only, and one
+module at a time. A flag read by two services needs a check over both.
+
+### Step 9: removing a flag
+
+#### Step 9a: broken on purpose, the flag first
+
+The new engine is on for everyone. Delete the flag from the file while the code
+still reads it:
+
+<!-- gate: output -->
+```text
+$ probe count -users 1000
+users=1000 new=1000
+
+$ probe count -users 1000
+errors_metric
+users=1000 old=1000
+feature_flag_evaluations_total{error_code="FLAG_NOT_FOUND",flag="search-new-engine",reason="ERROR",variant=""} 1000
+```
+
+All 1,000 users went **back to the old engine**. To the code, a deleted flag is
+a flag that cannot be read, so it gets the default.
+
+#### Step 9b and 9c: the branch first
+
+So delete the branch from the code:
+
+<!-- gate: output -->
+```text
+$ diff -u "$SRC/rollout.go" "$work/v2/rollout.go" | tail -n +3
+@@ -9,7 +9,6 @@
+ // The flag keys. flaglint reads these constants and compares them with
+ // flags.json.
+ const (
+-   FlagNewEngine     = "search-new-engine"
+    FlagSearchEnabled = "search-enabled"
+ )
+ 
+@@ -37,10 +36,7 @@
+ // Engine picks the engine for one request. The default is false: a flag that
+ // cannot be read never exposes the new code.
+ func (f *Flags) Engine(ctx context.Context, r Request) Engine {
+-   if f.client.Boolean(ctx, FlagNewEngine, false, r.evaluation()) {
+-       return New
+-   }
+-   return Old
++   return New
+ }
+# ...
+$ lint "$work/v2" flags.json
+search-new-engine: no code reads it
+exit status 1
+exit=1
+
+$ lint "$work/v2" "$work/retiring.json"
+flaglint: ok
+exit=0
+```
+
+The check fails on a flag that no code reads, and the file still needs it: Pods
+of the old version are running and read it. Marking it `"retiring": true` says
+so and passes. Then release, wait until no old Pod is left, and delete the flag:
+
+<!-- gate: output -->
+```text
+$ k set image deploy/books app="$V2" && ready books
+probe count -users 1000
+deployment.apps/books image updated
+users=1000 new=1000
+
+$ probe count -users 1000
+probe metrics -url http://books:8080 | grep evaluations
+users=1000 new=1000
+feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="STATIC",variant="on"} 2000
+
+$ lint "$work/v2" "$work/removed.json"
+flaglint: ok
+exit=0
+```
+
+The new version answers with the new engine and never asks about the removed
+flag: only `search-enabled` appears in its counters. Removal is therefore
+three changes in order: code with the flag marked retiring, the rollout, then
+the flag. Until the last step you can still roll back to code that reads it.
+
+## Where Flagsmith fits
+
+The Bookstore Platform's provider is **Flagsmith**, self-hosted, with the same
+OpenFeature calls in the code. Its install, Vault and External Secrets wiring,
+catalog integration and network rules are in
+[`examples/bookstore-platform/feature-flags/`][fsdir]. They target the
+platform's cloud cluster and **were not run** for this guide. What carries over
+from this chapter, whatever the provider:
+
+- Read the server key from a namespaced `SecretStore`, never a literal, and
+  allow egress to the flag API by name.
+- Change a GitOps-managed workload's settings by pull request. `kubectl set
+  env` is reverted by self-heal and leaves no review.
+- Check who may flip a flag and what records it. Flagsmith documents
+  role-based access control as a paid-plan feature ([RBAC][fsrbac]) and lists
+  audit logs under the Enterprise plan ([self-hosted][fshost]). Without them,
+  keep the record yourself: a reviewed pull request or an incident log entry
+  with who, when, old value and new value.
+- Measure the delivery delay and the outage behaviour of its Go provider. Steps
+  3 and 4 show flagd's, and they do not transfer.
 
 ## How it works under the hood
 
-**The OpenFeature abstraction.** OpenFeature is a vendor-neutral SDK
-specification and a CNCF incubating project. Each provider (Flagsmith,
-LaunchDarkly, Unleash, ConfigCat, ...) ships a Go (or Java, Python, JS, ...) module
-that implements the OpenFeature `Provider` interface. The Bookstore
-catalog imports **OpenFeature's** client; the provider is registered
-at startup with a single call (`openfeature.SetProvider(...)`).
-Swapping providers is a one-line config + a Pod restart: no
-application code change.
+**One API, many providers.** The program calls an OpenFeature client. A provider
+registered at start answers, and **hooks** run around every evaluation, which
+is where the metric comes from. While a provider is `NOT_READY` the Go SDK
+returns the default with `PROVIDER_NOT_READY` ([client.go][sdkclient]).
 
-The trade-off: the OpenFeature SDK has a smaller feature set than
-each vendor's native SDK. Vendor-specific features (LaunchDarkly's
-"experiment results" API; Flagsmith's "real-time updates via SSE")
-require breaking the OpenFeature abstraction. This chapter's
-discipline: stick to OpenFeature unless the vendor-specific feature
-is unambiguously needed; otherwise the vendor lock-in defeats the
-point of the abstraction.
+**Two flagd resolvers.**
 
-**Flagsmith's local-evaluation mode.** Flagsmith offers two SDK modes:
+| | in-process (port 8015) | rpc (port 8013) |
+|---|---|---|
+| Who evaluates | the SDK in your Pod | flagd |
+| A request costs | no network call | a call, unless the answer is cached |
+| Flagd gone | last rules stay (4a) | cache cleared after the grace period |
+| Who sees the rules | every Pod that syncs | only flagd |
 
-- **Remote evaluation**: every flag check calls the Flagsmith API.
-  Simple but every check is a network round-trip; bad for high-QPS
-  services like catalog.
-- **Local evaluation**: the SDK pulls the **environment definition**
-  (all flags, all segments, all rules) every 60 seconds and
-  evaluates flags **in-process**. Sub-millisecond; tolerant of brief
-  Flagsmith API outages.
+The provider's default is rpc ([README][provreadme]), so set
+`FLAGD_RESOLVER` on purpose. In-process spreads the rules to every consumer,
+which matters if they name customers.
 
-The Bookstore Platform's default: **local evaluation** for every
-service except the admin UI (where remote is fine because QPS is
-low). The SDK keeps the environment definition it last loaded in memory,
-so a Flagsmith outage leaves flags as they were until a refresh
-succeeds.
+**Watching the file.** In a Kubernetes Pod flagd watches a file source with
+`fsnotify`, and polls it elsewhere ([sync configuration][flagsync]). The
+kubelet updates a mounted ConfigMap on its own schedule, which is the delay of
+step 3.
 
-**The default-on-failure invariant.** Every flag call has the shape
-(pseudocode, not a specific SDK call):
-
-```go
-val := flags.Bool(ctx, "key", DEFAULT_VALUE, eval)
-```
-
-If the provider fails (network error; flag not found; type
-mismatch), the SDK returns `DEFAULT_VALUE`. The application logic
-is built around the default: `default = safe`. The discipline:
-
-- For **dark-launch** flags, default is OFF (the feature is hidden;
-  fail-safe is "don't show users an untested code path").
-- For **kill-switch** flags, default is ON (the feature works;
-  fail-safe is "don't disable a working feature because the flag
-  service is down").
-- For **A/B-experiment** flags, default is the **control** variant
-  (the safe baseline; not the new code).
-
-**Audit and observability.** Every flag flip is recorded in Flagsmith's
-change history, with who, when, and the value before and after. Ship that
-history to the observability stack, so a postmortem can ask "did anyone
-flip a flag during the incident window?" and see the answer on the
-incident timeline. This chapter does not wire that feed.
-
-**Real-time vs polling.** The Flagsmith local-evaluation SDK polls every
-60 seconds by default, so a kill switch takes effect within about one
-interval (on average about 30 seconds). The chart ships an SSE component
-for streaming updates, and this chapter's values leave it off. Turning it
-on is a separate decision, because the SDK in use must support the stream
-and each Pod keeps a connection open. This chapter's default is 60-second
-polling.
+**Two flags, one bucket.** An explicit bucketing expression does not include
+the flag key ([reference][frac]). Two flags that hash the same explicit value
+move the same users together.
 
 ## Production notes
 
-> **In production:** **Flag-debt is the most-cited regret of
-> teams that adopted feature flags.** A team that starts with 10
-> flags has 50 within a year; the codebase fills with `if
-> flags.Bool(...)` branches that are always true; engineers spend
-> review time mentally reasoning about flag combinations. The
-> defence is a hard policy with teeth. Recommended, not built in this guide:
-> flags older than 30 days at 100% are auto-tagged for removal, and the
-> platform team's weekly review tracks retirement rate. The weekly review
-> here is the manual list check in section 7.
+> **In production:** treat a flag change as a production change. Review it,
+> apply it from a pipeline, and post it in the incident channel when it is a
+> mitigation. Keep a short, rehearsed path for the emergency: who may do it,
+> which command hurries the delivery, and how to see that it arrived
+> ([15.09](09-hotfix-workflow-and-breakglass.md),
+> [15.10](10-incident-response-and-on-call.md)).
 
-> **In production:** **The "I'll add a flag, just in case" anti-
-> pattern.** Engineers under-pressure-to-ship will wrap small
-> changes in flags to "have a kill switch if it breaks". 95% of
-> those flags never flip; they pollute the codebase forever. The
-> discipline: a flag has a **named owner**, an **expected
-> behaviour at 100%**, and an **expected removal date** at
-> creation. Recommended, not built: a CI check that rejects a flag without all
-> three. Until one exists, review enforces it.
+> **In production:** flags do not replace canaries. A flag tests behaviour on
+> the users you choose, on Pods that all run the new image. It does not test
+> that image's memory use or startup. Use a canary for the image
+> ([15.06](06-progressive-delivery-in-production.md)) and a flag for the
+> feature. A model has its own rollout tools
+> ([12.27][c1227]).
 
-> **In production:** **The "I'll use flags instead of canaries"
-> anti-pattern.** A team replaces Argo Rollouts canary with a flag-
-> based rollout. The trade-off:
-> - **Flag rollouts** are good for FEATURE rollouts (visible to
->   users); they DON'T test infrastructure / capacity (the new code
->   is running on 100% of Pods regardless of the flag's percentage).
-> - **Canary rollouts** test infrastructure (10% of Pods are the
->   new version; if the new version is leaky, 10% of capacity
->   degrades).
-> Both have a place: canary at the infrastructure layer + flag at
-> the feature layer is the production-grade shape.
+> **In production:** run more than one flagd replica, spread across nodes, with
+> the readiness probe. The lab ran one to make the failures visible.
 
-> **In production we did not build:** distributed-tracing-aware flag
-> evaluation (OpenFeature SDK hooks can emit flag evaluation spans to
-> Tempo/Jaeger; the Bookstore Platform wires Prometheus only);
-> per-region flag overrides (Flagsmith supports this via one
-> environment per region, but nine environments are not exhaustively
-> covered); flag-based blue-green (Argo Rollouts blue-green is the
-> better tool; it handles service-selector swap + Pod lifecycle);
-> a formal A/B-testing analysis pipeline (impressions + conversions
-> + significance testing are outside platform scope); and an
-> auto-retirement bot that opens PRs removing stale `if flags.Bool`
-> branches (this chapter ships no audit script; humans open the PR).
+> **In production we did not build:** a UI for people who do not write pull
+> requests, approval rules per flag, TLS on the sync port, flag evaluation in
+> traces, analysis for A/B experiments (assignment is here, statistics are
+> not), and a bot that opens the removal pull request. `flaglint` only fails
+> the build.
 
 ## Quick Reference
 
+Placeholders, not captured output.
+
 ```sh
-# Install Flagsmith (chart 0.85.0; image digests pinned in the values file)
-kubectl apply -f examples/bookstore-platform/feature-flags/flagsmith-namespace.yaml
-helm upgrade --install flagsmith flagsmith/flagsmith \
-  --version 0.85.0 \
-  --namespace flagsmith \
-  --values examples/bookstore-platform/feature-flags/flagsmith-helm-values.yaml \
-  --wait
+# Check the flag file against the code, then apply it (from the pipeline)
+go run ./cmd/flaglint -flags flags.json .
+kubectl -n <NAMESPACE> create configmap flags --from-file=flags.json \
+  --dry-run=client -o yaml | kubectl -n <NAMESPACE> apply -f -
 
-# The catalog's server-side key comes from the flagsmith-sdk Secret, wired into
-# the Rollout by pull request (section 3).
+# In an incident: hurry the delivery to the flag service
+kubectl -n <NAMESPACE> annotate pod -l <FLAGD_LABEL> \
+  flags/nudge="$(date +%s)" --overwrite
 
-# Flip a flag in the Flagsmith UI, post the flip in the status channel,
-# then wait one SDK refresh interval (60 seconds by default) before you
-# test the route.
+# Did flagd reject the file? Its flags stay as they were if so
+kubectl -n <NAMESPACE> logs deploy/flagd | grep 'error setting state'
+
+# Who may change flags?
+kubectl -n <NAMESPACE> auth can-i patch configmap/flags --as=<IDENTITY>
+
+# Test the alert
+promtool test rules alerts_test.yaml
 ```
 
-The OpenFeature SDK integration is in
-`examples/bookstore-platform/feature-flags/catalog-go-sdk-
-integration.md`. The Flagsmith install is in
-`examples/bookstore-platform/feature-flags/flagsmith-helm-
-values.yaml`. The namespace, LimitRange, ServiceAccounts and
-NetworkPolicies are in
-`examples/bookstore-platform/feature-flags/flagsmith-namespace.yaml`.
-The sample flag config is in
-`examples/bookstore-platform/feature-flags/sample-flag-config.json`.
-The four use cases (dark launch, canary by cohort, A/B, kill
-switch) are exercised in Hands-on.
+Checklist:
+
+- [ ] Every flag has an owner, a purpose and a removal date, checked in CI.
+- [ ] Each code default was chosen for the outage, and written down.
+- [ ] Startup does not wait for the flag service.
+- [ ] The flag is read once per request.
+- [ ] Percentages hash a stable id, and nobody reorders variants casually.
+- [ ] The flag file is mounted as a directory, never with `subPath`.
+- [ ] flagd has a readiness probe, and evaluation errors raise an alert.
+- [ ] Only opaque ids go into the evaluation context.
+- [ ] No flag decides whether a caller may act.
+- [ ] Removal order is branch, rollout, flag.
+
+## Cited, not run
+
+- The Flagsmith install, its Vault and External Secrets wiring, the egress
+  policy and the catalog integration: [the folder README][fsdir].
+- The API server audit log as the record of who changed the ConfigMap
+  ([audit][audit]).
+- The alert firing in a live Prometheus. Only `promtool` checked and tested it.
+- Delivery through a GitOps tool. Only `kubectl apply` and `rollout undo` were
+  timed.
+- Re-bucketing after a flagd or provider upgrade ([changelog][corelog]).
+- kubeadm, macOS and arm64: the recording is from an amd64 runner.
 
 ## Test your understanding
 
-> Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
+> Try each before you open the answer.
 
-1. **The chapter says feature flags "decouple deploy from release." What does that buy you that Argo Rollouts canary doesn't?**
+1. You apply a ConfigMap that switches a broken feature off. Twenty seconds
+   later users still see errors. What is happening, and what do you do?
+
     <details><summary>Show answer</summary>
 
-    Argo Rollouts decouples *traffic* from *deploy*, but the new behavior is on for whatever slice gets the canary. Feature flags decouple *behavior* from *deploy*: the code ships dark (flag OFF, new path unreachable for everyone), the release is a flag flip that doesn't redeploy. This buys (1) release windows independent of deploy windows: marketing/customer comm can align with a Tuesday flag-flip, not a deploy schedule; (2) sub-60-second kill switches when something goes wrong (no redeploy required); (3) per-cohort releases (internal → beta tenants → 10% → 100%) without traffic-shifting infrastructure. Argo Rollouts is the *traffic* layer; flags are the *behavior* layer; both compose.
+    The kubelet has not refreshed the volume in the flag service's Pod yet.
+    Annotate that Pod to make it sync at once, then check the served revision.
+    Rolling back is also a fair choice: measured here, it was faster than an
+    unhurried flag change.
 
     </details>
 
-2. **You discover a feature flag has been at 100% for 8 months. Removing it from the codebase requires deleting code paths that have been dead for 7 months. What's the chapter's stance on this situation and what's the prevention?**
+2. A kill switch defaults to `true`. You turn it off, and an hour later the
+   feature runs again although the file still says off. Name two causes from
+   this chapter.
+
     <details><summary>Show answer</summary>
 
-    "Flag stuck enabled in prod" is the canonical flag-debt failure. Every flag has three states: "actively rolling out" → "rolled out at 100%" → "should be removed." Most flags get stuck at state 2: the rollout finished, nobody decommissioned, the codebase accumulates `if flags.Bool(...)` branches that are always true, every code path doubles in cost-to-test. The chapter's defence: a **30-day stale-flag policy** with every flag having an owner + expected-removal date; the weekly report names stale flags; an expired flag becomes a tech-debt ticket the platform team chases. The discipline is "aggressive flag retirement separates teams that use flags effectively from teams that drown in them." For this one specific 8-month case: open a PR that removes the flag and the dead branch, take the normal review, and ship it through the normal deploy lifecycle.
+    The flag service was unreachable and the Pods got the code default: rpc
+    Pods that cleared their cache, or in-process Pods that started during the
+    outage. Or flagd restarted with a file it rejects and no readiness probe,
+    so it served no flags.
 
     </details>
 
-3. **Why does the chapter recommend the kill switch's default-on-failure value be "feature enabled" rather than "feature disabled"?**
+3. Your 5 percent rollout counts correctly, and one customer reports that the
+   page changes on every reload. Why?
+
     <details><summary>Show answer</summary>
 
-    If the default-on-failure is "feature disabled," then the flag service becomes a single point of failure for the product: every kill-switched feature breaks whenever Flagsmith is unreachable, including transient network blips. "Feature enabled" makes the kill switch fail open: if the flag service is down, features stay on (the normal behavior); only when the flag service is up AND the kill switch has been flipped does the feature disable. The kill switch is a *deliberate* off-button, not an *accidental* off-button. The trade-off: in the rare case where the flag service is down AND you need to kill a feature, you have to redeploy with the flag's default flipped: a slower path, but only in the corner case.
+    The rule hashes something that differs per request, such as a request id.
+    Bucket by the user or tenant id.
 
     </details>
 
-4. **A team picks LaunchDarkly because "we don't want to operate Flagsmith." Six months later they need to comply with EU data-residency rules. What's the chapter's advice and how does OpenFeature help?**
+4. A flag is on for everyone. A teammate deletes it from the file and plans to
+   delete the `if` next sprint. What happens?
+
     <details><summary>Show answer</summary>
 
-    LaunchDarkly's data residency depends on the region and plan the team buys; EU residency may need a different plan or provider. The chapter's pre-emptive defence is **OpenFeature**: the vendor-neutral SDK abstraction. If the team's code uses OpenFeature client calls (`client.BooleanValue(...)`) instead of LaunchDarkly's SDK directly, swapping providers from LaunchDarkly → Flagsmith (self-hosted, in-region) is a *config change*, not a code change. Without OpenFeature, the same migration is a multi-week refactor touching every flag call site. The chapter's v2 default, Flagsmith behind OpenFeature, is what makes the residency problem a 1-day fix rather than a quarter-long project.
+    Every request gets the code default, here the old path. Delete the branch,
+    roll it out until no old Pod remains, and only then delete the flag.
 
     </details>
 
-5. **Hands-on extension: wire a kill switch into a stateless code path, flip it OFF, watch traffic respond. Then deliberately make Flagsmith unreachable (`kubectl -n flagsmith scale deployment/flagsmith-api --replicas=0`, on a cluster you own) and observe behavior with kill switch at "feature enabled" default.**
-    <details><summary>What you should see</summary>
+5. A teammate puts the admin "export all customer data" button behind
+   `admin-export-enabled`, default `true` so that it survives an outage. What
+   is wrong, and where does the check belong?
 
-    With Flagsmith reachable, flipping the flag OFF propagates to clients within the SDK refresh interval (default 60s); the gated code path is unreachable, requests bypass it cleanly. With Flagsmith unreachable AND default-on-failure set to "feature enabled," clients keep the environment definition they last loaded, so each kill switch keeps its last value and the service keeps working. The safe default applies only where no definition was ever loaded, such as a pod that starts during the outage, and that pod gets "feature enabled". If the default had been "feature disabled" the flag service outage would have killed every kill-switched feature simultaneously. The lesson: defaults matter more than the flag values themselves; pick them so flag-service failures degrade gracefully rather than catastrophically.
+    <details><summary>Show answer</summary>
+
+    A flag is not authorization. Anyone who can edit the flag file could open
+    the export, and the default opens it when the flag service is down. The
+    server must check the caller's right to export
+    ([Part 05 ch.01](../05-security/01-authn-authz-rbac.md)), tested without any
+    flag. The flag may change how the button looks.
 
     </details>
 
-6. **A teammate wants to hide the admin "export all customer data" button behind `flags.Bool("admin_export_enabled", ...)` with the default ON, so the button stays visible when Flagsmith is down. What is wrong with this, and where should the check live?**
+6. Who can change what your production code does without a code review, in the
+   lab's design, and how would you find out that they did?
+
     <details><summary>Show answer</summary>
 
-    Flags are not authorization. A flag decides which code path a caller takes, not whether the caller may act, and anyone with the wrong Flagsmith role can flip it. Defaulting the flag to ON on failure opens the export path to everyone exactly when the flag service is down. Keep the export behind the server-side authorization check, see [Part 05 ch.01](../05-security/01-authn-authz-rbac.md), and test that check without any flag. The flag may choose the button's layout. It must never decide whether the export runs.
+    Whoever holds write access to the `flags` ConfigMap, which here is the
+    `flag-editor` account, plus anyone with wider rights in the namespace or
+    cluster. The pull request history covers changes made through Git. A direct
+    edit shows only in the API server's audit log, if it is configured.
 
     </details>
 
 ## Further reading
 
-- **[OpenFeature documentation](https://openfeature.dev/)**:
-  the vendor-neutral SDK abstraction. The Bookstore Platform's
-  default; the right choice for any new flag adoption.
-- **[Flagsmith documentation](https://docs.flagsmith.com/)**: the
-  self-hosted provider this chapter uses.
-- **[LaunchDarkly](https://launchdarkly.com/)**: the SaaS provider in
-  the trade-off table above.
-- **[Unleash documentation](https://docs.getunleash.io/)**: the
-  open-source self-hosted alternative.
-- **[Martin Fowler: "Feature Toggles"](https://martinfowler.com/articles/feature-toggles.html)**:
-  the canonical reference on flag types (release toggles vs
-  experiment toggles vs ops toggles vs permission toggles); the
-  source of much of this chapter's mental model.
-- **[Google SRE Workbook ch.16: "Canarying Releases"](https://sre.google/workbook/canarying-releases/)**:
-  the SRE-perspective on dark launches + canary cohorts.
+- [OpenFeature flag evaluation specification][ofspec].
+- [flagd flag definitions][flagdef] and [fractional operator][frac].
+- Pete Hodgson, [Feature Toggles][fowler], on Martin Fowler's site: release,
+  experiment, ops and permission toggles.
+- [Google SRE Workbook: Canarying Releases][sre].
+- [Flagsmith documentation](https://docs.flagsmith.com/),
+  [Unleash documentation](https://docs.getunleash.io/) and
+  [LaunchDarkly](https://launchdarkly.com/).
+
+[fowler]: https://martinfowler.com/articles/feature-toggles.html
+[sre]: https://sre.google/workbook/canarying-releases/
+[c1227]: ../12-kubernetes-for-machine-learning/27-a-model-release-controller.md
+[c2001]: ../20-services-behind-the-platform/01-a-go-service-that-survives-production.md
+[c0206]: ../02-networking/06-network-policies.md
+[c0501]: ../05-security/01-authn-authz-rbac.md
+[c1505]: 05-production-secrets-vault-eso.md
+[c1509]: 09-hotfix-workflow-and-breakglass.md
+[script]: ../examples/security-lab/labs/15-08.sh
+[transcript]: ../examples/security-lab/evidence/15-08.txt
+[src]: ../examples/services/flags/
+[rollout]: ../examples/services/flags/rollout.go
+[server]: ../examples/services/flags/server.go
+[lint]: ../examples/services/flags/cmd/flaglint/
+[driver]: ../examples/services/flags/k8s/driver.yaml
+[fsdir]: ../examples/bookstore-platform/feature-flags/README.md
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53194553904
+[run-links]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53176213437
+[run-prestop]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53178454482
+[run-k1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53183784206
+[run-k2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53188040971
+[run-k3]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53192559481
+[gcp]: https://status.cloud.google.com/incidents/ow5i3PPK96RduMcb1SsW
+[posthog]: https://posthog.com/handbook/company/post-mortems/2025-10-21-feature-flags-recurring-outages.md
+[cncf]: https://www.cncf.io/projects/openfeature/
+[ofspec]: https://openfeature.dev/specification/sections/flag-evaluation/
+[sdkrel]: https://github.com/open-feature/go-sdk/releases/tag/v1.21.0
+[sdkclient]: https://github.com/open-feature/go-sdk/blob/v1.21.0/openfeature/client.go
+[prov]: https://github.com/open-feature/go-sdk-contrib/tree/providers/flagd/v0.8.2/providers/flagd
+[provreadme]: https://github.com/open-feature/go-sdk-contrib/blob/providers/flagd/v0.8.2/providers/flagd/README.md
+[provrpc]: https://github.com/open-feature/go-sdk-contrib/blob/providers/flagd/v0.8.2/providers/flagd/pkg/service/rpc/service.go
+[provinproc]: https://github.com/open-feature/go-sdk-contrib/blob/providers/flagd/v0.8.2/providers/flagd/pkg/service/in_process/service.go
+[flagdrel]: https://github.com/open-feature/flagd/releases/tag/flagd%2Fv0.20.0
+[flagsync]: https://github.com/open-feature/flagd/blob/flagd/v0.20.0/docs/reference/sync-configuration.md
+[flagjson]: https://github.com/open-feature/flagd/blob/flagd/v0.20.0/core/pkg/evaluator/json.go
+[flagdef]: https://github.com/open-feature/flagd/blob/flagd/v0.20.0/docs/reference/flag-definitions.md
+[flagdmon]: https://github.com/open-feature/flagd/blob/flagd/v0.20.0/docs/reference/monitoring.md
+[corelog]: https://github.com/open-feature/flagd/blob/core/v0.20.0/core/CHANGELOG.md
+[frac]: https://flagd.dev/reference/custom-operations/fractional-operation/
+[cm]: https://kubernetes.io/docs/concepts/configuration/configmap/
+[cmupdate]: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/
+[rbac]: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+[audit]: https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/
+[svclinks]: https://kubernetes.io/docs/tutorials/services/connect-applications-service/#environment-variables
+[podupdate]: https://kubernetes.io/docs/concepts/workloads/pods/#pod-update-and-replacement
+[fsrbac]: https://docs.flagsmith.com/system-administration/rbac
+[fshost]: https://www.flagsmith.com/self-hosted

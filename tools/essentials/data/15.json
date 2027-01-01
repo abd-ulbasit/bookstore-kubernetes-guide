@@ -179,23 +179,23 @@
  "15-day-to-day-production-ops/08-feature-flags-and-dark-launches.md": {
   "fold": [
    {
-    "id": "6-exercise-ab-the-recommendations-model",
-    "why": "second use of the same flags"
+    "id": "where-flagsmith-fits",
+    "why": "a pointer to another provider"
    },
    {
     "id": "how-it-works-under-the-hood",
     "why": "internals"
    },
    {
-    "id": "diagram-b-when-which-flag-use-case-ascii",
-    "why": "secondary picture"
+    "id": "cited-not-run",
+    "why": "cited, not run"
    },
    {
     "id": "further-reading",
     "why": "further reading"
    }
   ],
-  "note": "Lab not run; kept as the reference path."
+  "note": "The nine lab steps stay open: each failure is the chapter's captured result."
  },
  "15-day-to-day-production-ops/09-hotfix-workflow-and-breakglass.md": {
   "fold": [
