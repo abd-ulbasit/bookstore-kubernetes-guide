@@ -16,8 +16,9 @@ import (
 
 // ANN compares the approximate (HNSW) search with the exact one for every
 // question: how many of the exact five it returns, how many rows come back at
-// all, and how long each takes. The planner is forced both ways, because on a
-// small table it prefers the plain scan by itself.
+// all, and how long each takes. The planner is forced both ways, so that each
+// row of the table measures the search it names, whatever the planner would
+// pick.
 func ANN(ctx context.Context, w io.Writer, db store.DB, s ask.Service, index store.Index, qs []Question) error {
 	exact := []string{"SET LOCAL enable_indexscan = off"}
 	hnsw := func(more ...string) []string {

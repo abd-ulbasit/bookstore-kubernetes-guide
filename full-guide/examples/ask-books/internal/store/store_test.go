@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -67,6 +68,32 @@ func TestNoTenantShowsNothing(t *testing.T) {
 	err := pgx.BeginFunc(context.Background(), db.Pool, func(tx pgx.Tx) error {
 		if got := tenants(t, tx); len(got) != 0 {
 			t.Errorf("with no tenant the query shows %v", got)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// One connection, so that the second transaction meets what the first left.
+func TestTheTenantEndsWithTheTransaction(t *testing.T) {
+	testDB(t) // skips without a database
+	url, sep := os.Getenv("ASKBOOKS_TEST_DSN"), "?"
+	if strings.Contains(url, "?") {
+		sep = "&"
+	}
+	db, err := Open(context.Background(), url+sep+"pool_max_conns=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Pool.Close)
+	if err := db.AsTenant(context.Background(), "south", func(pgx.Tx) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	err = pgx.BeginFunc(context.Background(), db.Pool, func(tx pgx.Tx) error {
+		if got := tenants(t, tx); len(got) != 0 {
+			t.Errorf("after tenant south the next transaction shows %v", got)
 		}
 		return nil
 	})

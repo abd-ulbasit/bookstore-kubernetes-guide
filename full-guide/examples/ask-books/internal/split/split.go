@@ -16,9 +16,10 @@ func Version(words int) string { return fmt.Sprintf("sentences-v1/%d", words) }
 // same words however the lines were wrapped.
 func Normalise(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// A sentence ends at . ! or ? when a capital letter or a quote follows. It is
-// wrong about "Mr. Field", which costs nothing here: the two halves are still
-// packed next to each other.
+// A sentence ends at . ! or ? when a capital letter or a quote follows. That
+// is wrong about "Mr. Field". The two halves stay together only while they fit
+// one passage: at a passage boundary they are cut apart, and a quote that spans
+// the cut is then in no passage.
 var sentenceEnd = regexp.MustCompile(`[.!?]["']? ["'A-Z\[]`)
 
 // Words packs whole sentences into passages of at most n words. A sentence

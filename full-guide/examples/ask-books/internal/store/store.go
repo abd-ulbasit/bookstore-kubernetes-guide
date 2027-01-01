@@ -53,9 +53,18 @@ func (db DB) Init(ctx context.Context) error {
 
 // AddIndex registers an index. The sync loop fills it; nothing reads it until
 // it is activated.
+// Asking again for the same index does nothing. The same name with another
+// size or model is an error, not a silent no.
 func (db DB) AddIndex(ctx context.Context, i Index) error {
-	_, err := db.Pool.Exec(ctx, `INSERT INTO indexes (name, words, model) VALUES ($1, $2, $3)
+	tag, err := db.Pool.Exec(ctx, `INSERT INTO indexes (name, words, model) VALUES ($1, $2, $3)
 		ON CONFLICT (name) DO NOTHING`, i.Name, i.Words, i.Model)
+	if err != nil || tag.RowsAffected() == 1 {
+		return err
+	}
+	have, err := db.ByName(ctx, i.Name)
+	if err == nil && have != i {
+		err = fmt.Errorf("index %s exists with %d words and model %s", i.Name, have.Words, have.Model)
+	}
 	return err
 }
 
@@ -128,9 +137,10 @@ type Work struct {
 	UpdatedAt         time.Time
 }
 
-// Pending returns the work there is, oldest first.
+// Pending returns the work there is: deletions first, because they need no
+// model, and then the oldest.
 func (db DB) Pending(ctx context.Context) ([]Work, error) {
-	rows, err := db.Pool.Query(ctx, pendingSQL+` ORDER BY s.updated_at`)
+	rows, err := db.Pool.Query(ctx, pendingSQL+` ORDER BY s.deleted DESC, s.updated_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -140,17 +150,37 @@ func (db DB) Pending(ctx context.Context) ([]Work, error) {
 	})
 }
 
-// Lag reports how many documents wait, and for how long the oldest has.
-func (db DB) Lag(ctx context.Context) (pending int, seconds float64, err error) {
-	err = db.Pool.QueryRow(ctx, `SELECT count(*), coalesce(extract(epoch FROM clock_timestamp() - min(updated_at)), 0)
-		FROM (`+pendingSQL+`) p`).Scan(&pending, &seconds)
-	return pending, seconds, err
+// IndexLag is how far one index is behind the documents.
+type IndexLag struct {
+	Index   string
+	Active  bool
+	Pending int
+	Seconds float64 // how long the oldest waiting document has waited
+}
+
+// Lag reports every index on its own. A new index is behind by every document,
+// and its age says nothing about what the service answers from.
+func (db DB) Lag(ctx context.Context) ([]IndexLag, error) {
+	rows, err := db.Pool.Query(ctx, `SELECT i.name, i.active, count(p.name),
+			coalesce(extract(epoch FROM clock_timestamp() - min(p.updated_at)), 0)::float8
+		FROM indexes i LEFT JOIN (`+pendingSQL+`) p ON p.name = i.name
+		GROUP BY i.name, i.active ORDER BY i.name`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[IndexLag])
 }
 
 // Replace swaps the passages of one document in one index, in one transaction:
-// a search sees the old version or the new one, never half of each.
+// a search sees the old version or the new one, never half of each. The lock
+// makes a second indexer wait for the first: without it both delete the old
+// rows and both insert new ones.
 func (db DB) Replace(ctx context.Context, w Work, splitter string, texts []string, vectors [][]float32) error {
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+			w.Name+"/"+w.Tenant+"/"+w.Doc); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM passages WHERE index_name = $1 AND tenant = $2 AND doc = $3`,
 			w.Name, w.Tenant, w.Doc); err != nil {
 			return err

@@ -12,6 +12,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -25,8 +26,10 @@ import (
 	"bookstore.example/ask-books/internal/store"
 )
 
-// batch is how many passages one embedding request carries.
-const batch = 32
+const (
+	batch       = 32      // passages in one embedding request
+	maxDocument = 8 << 20 // bytes; a larger document is refused, not cut
+)
 
 func main() {
 	if len(os.Args) < 2 {
@@ -58,11 +61,18 @@ func run(ctx context.Context, db store.DB, command string, args []string) error 
 		if err != nil || words < 1 {
 			return fmt.Errorf("words: %q", args[1])
 		}
+		// A model nobody serves would fail every document of this index.
+		if embedders[args[2]] == nil {
+			return fmt.Errorf("no embedding model %q in EMBEDDERS", args[2])
+		}
 		return db.AddIndex(ctx, store.Index{Name: args[0], Words: words, Model: args[2]})
 	case "load":
-		body, err := io.ReadAll(io.LimitReader(os.Stdin, 8<<20))
+		body, err := io.ReadAll(io.LimitReader(os.Stdin, maxDocument+1))
 		if err != nil {
 			return err
+		}
+		if len(body) > maxDocument {
+			return fmt.Errorf("document is larger than %d MiB", maxDocument>>20)
 		}
 		return db.Put(ctx, args[0], args[1], split.Book(string(body)))
 	case "delete":
@@ -89,53 +99,69 @@ func run(ctx context.Context, db store.DB, command string, args []string) error 
 }
 
 // sync does the work there is, one document and one transaction at a time, so
-// that it can be stopped and started again at any point.
+// that it can be stopped and started again at any point. A document that fails
+// is reported and does not hold up the others.
 func sync(ctx context.Context, db store.DB, embedders map[string]ask.Model) error {
 	work, err := db.Pending(ctx)
 	if err != nil {
 		return err
 	}
+	var failed []error
 	for _, w := range work {
-		start := time.Now()
-		var texts []string
-		var vectors [][]float32
-		if !w.Deleted {
-			model := embedders[w.Model]
-			if model == nil {
-				return fmt.Errorf("no embedding model %q", w.Model)
-			}
-			texts = split.Words(w.Body, w.Words)
-			for i := 0; i < len(texts); i += batch {
-				// A server that hangs must fail the round, not stop the loop.
-				call, cancel := context.WithTimeout(ctx, time.Minute)
-				v, err := model.Embed(call, texts[i:min(i+batch, len(texts))])
-				cancel()
-				if err != nil {
-					return fmt.Errorf("%s %s/%s: %w", w.Name, w.Tenant, w.Doc, err)
-				}
-				vectors = append(vectors, v...)
-			}
+		if err := build(ctx, db, embedders, w); err != nil {
+			failed = append(failed, fmt.Errorf("%s %s/%s: %w", w.Name, w.Tenant, w.Doc, err))
 		}
-		if err := db.Replace(ctx, w, split.Version(w.Words), texts, vectors); err != nil {
-			return err
-		}
-		log.Printf("index=%s tenant=%s doc=%s passages=%d took=%.0fs", w.Name, w.Tenant, w.Doc, len(texts), time.Since(start).Seconds())
 	}
+	return errors.Join(failed...)
+}
+
+// build brings one index up to date with one document.
+func build(ctx context.Context, db store.DB, embedders map[string]ask.Model, w store.Work) error {
+	start := time.Now()
+	var texts []string
+	var vectors [][]float32
+	if !w.Deleted {
+		model := embedders[w.Model]
+		if model == nil {
+			return fmt.Errorf("no embedding model %q", w.Model)
+		}
+		texts = split.Words(w.Body, w.Words)
+		for i := 0; i < len(texts); i += batch {
+			// A server that hangs must fail the document, not stop the loop.
+			call, cancel := context.WithTimeout(ctx, time.Minute)
+			v, err := model.Embed(call, texts[i:min(i+batch, len(texts))])
+			cancel()
+			if err != nil {
+				return err
+			}
+			vectors = append(vectors, v...)
+		}
+	}
+	if err := db.Replace(ctx, w, split.Version(w.Words), texts, vectors); err != nil {
+		return err
+	}
+	log.Printf("index=%s tenant=%s doc=%s passages=%d took=%.0fs", w.Name, w.Tenant, w.Doc, len(texts), time.Since(start).Seconds())
 	return nil
 }
 
-// metrics says how far the index is behind the documents. Alert on the age: a
-// deleted document is still being quoted for as long as it says.
+// metrics says how far each index is behind the documents. Alert on the age of
+// the active one: a deleted document can be quoted for as long as it says.
 func metrics(db store.DB) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
-		pending, seconds, err := db.Lag(r.Context())
+		lags, err := db.Lag(r.Context())
 		if err != nil {
 			http.Error(w, "database", http.StatusServiceUnavailable)
 			return
 		}
-		fmt.Fprintf(w, "# TYPE ask_index_pending_documents gauge\nask_index_pending_documents %d\n", pending)
-		fmt.Fprintf(w, "# TYPE ask_index_lag_seconds gauge\nask_index_lag_seconds %.1f\n", seconds)
+		fmt.Fprintln(w, "# TYPE ask_index_pending_documents gauge")
+		for _, l := range lags {
+			fmt.Fprintf(w, "ask_index_pending_documents{index=%q,active=\"%t\"} %d\n", l.Index, l.Active, l.Pending)
+		}
+		fmt.Fprintln(w, "# TYPE ask_index_lag_seconds gauge")
+		for _, l := range lags {
+			fmt.Fprintf(w, "ask_index_lag_seconds{index=%q,active=\"%t\"} %.1f\n", l.Index, l.Active, l.Seconds)
+		}
 	})
 	server := &http.Server{Addr: ":9090", Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(server.ListenAndServe())

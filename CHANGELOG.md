@@ -249,6 +249,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   role, two schedulers on one pool, and gang scheduling with PodGroups. The lab
   ran on a GitHub runner against KWOK fake nodes; no GPU is involved. The guide
   is 198 chapters, 171 of them in Parts 00 to 15.
+- Chapter 12.28, a retrieval service with an evaluation gate, with
+  `examples/ask-books` and `labs/12-28.sh`: PostgreSQL with pgvector, a gate on
+  118 committed questions, row-level security between tenants, a planted and a
+  deleted document. The lab ran on a GitHub runner with small models on CPU.
+  The guide is 200 chapters, 173 of them in Parts 00 to 15.
 - Chapter 12.27, a model release controller, with `examples/model-release` and
   `labs/12-27.sh`: a quality gate on a fixed question set and a traffic gate
   on the gateway's counters, in a controller that is killed after its writes.

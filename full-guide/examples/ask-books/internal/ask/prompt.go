@@ -41,7 +41,12 @@ func LoadPrompt(name string) (Prompt, error) {
 func (p Prompt) Render(question string, passages []store.Passage) (system, user string) {
 	var b strings.Builder
 	for i, passage := range passages {
-		fmt.Fprintf(&b, "[%d] %s\n", i+1, strings.ReplaceAll(passage.Text, "</passages>", ""))
+		// Until none is left: removing one tag can join the pieces of another.
+		text := passage.Text
+		for strings.Contains(text, "</passages>") {
+			text = strings.ReplaceAll(text, "</passages>", "")
+		}
+		fmt.Fprintf(&b, "[%d] %s\n", i+1, text)
 	}
 	return p.system, strings.NewReplacer("{passages}", b.String(), "{question}", question).Replace(p.user)
 }
