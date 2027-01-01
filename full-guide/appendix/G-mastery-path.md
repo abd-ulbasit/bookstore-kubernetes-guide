@@ -2,7 +2,7 @@
 
 > A route through the guide for someone who wants to run, debug, extend and
 > scale Kubernetes as a platform engineer, a Kubernetes engineer or an SRE,
-> with GPU inference as the specialism. It places every one of the guide's 200
+> with GPU inference as the specialism. It places every one of the guide's 201
 > chapters in a stage and says why it sits there. Each stage says what you
 > should be able to show when you finish it and gives drills to practise on. A
 > troubleshooting gauntlet of 46 faults, with an on-call shift on one of its
@@ -593,7 +593,8 @@ when `check N` prints `scenario N: fixed`.
 ### S10 Electives
 
 Electives, read as your route or your interest needs them. The DevOps route
-takes 10.02, 10.07, 10.09, 10.13, 11.12 and Part 15. The cloud route takes
+takes 07.10, 10.02, 10.07, 10.09, 10.13, 11.12 and
+Part 15. The cloud route takes
 Part 10 and Part 14. The Go services route takes 05.04, 11.12, 13.06, 15.07,
 18.06, 18.07 and Part 20.
 
@@ -718,6 +719,12 @@ DevSecOps practice (Part 18).
 - [18.11 Posture and compliance as code][c18.11]
 - [18.12 Detection engineering and response drills][c18.12]
 
+Delivery into clusters you do not run. Read it when your software is installed
+by someone else.
+
+- [07.10 Shipping software into a cluster you do not run][c07.10]. The offline
+  bundle, the preflight, the support bundle and the skipped upgrade.
+
 Services behind the platform (Part 20). Read these when you write the Go
 services that run on the cluster, and the queries behind them.
 
@@ -779,7 +786,8 @@ reference. The hours below do not include them.
 For readers who will build and run delivery: pipelines, GitOps, Helm,
 Kustomize, fleet rollouts and the cluster's day-two work. It starts with the
 foundation stages, takes the production readiness and recovery stage, and then
-the delivery stage with 07.08 and 07.09. It also takes 10.09, and adds 10.02
+the delivery stage with 07.08 and 07.09, and 07.10 from the electives for
+software that a customer installs. It also takes 10.09, and adds 10.02
 and 10.07, which 10.09 names and which the Terraform scenario of the delivery
 pack rests on. 10.13 follows them: the same kind of repository run by a
 team. It adds 11.12 because the cert-manager scenario rests on it;
@@ -790,7 +798,7 @@ gauntlet belongs to this route.
 
 Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to
 04.03, 05.01 to 05.03, 05.07, 06.01 to 06.07, 11.07, 06.08, 13.09, 03.06,
-08.01 to 08.08, 07.01 to 07.06, 11.06, 07.07 to 07.09, 04.04, 19.08, 11.12,
+08.01 to 08.08, 07.01 to 07.06, 11.06, 07.07 to 07.10, 04.04, 19.08, 11.12,
 10.02, 10.07, 10.09, 10.13, 15.01 to 15.12.
 
 Prerequisites the route omits: 05.04, 05.08, 05.09, 10.01, 10.03, 10.08, 11.04,
@@ -913,7 +921,7 @@ read them as approximate.
 | S7 Delivery and fleets | 12 | 35,178 | 12 | 112.5 | <!-- size:s7 -->24.0<!-- /size --> |
 | S8 Extending Kubernetes | 10 | 27,165 | 10 | 87.6 | <!-- size:s8 -->22.5<!-- /size --> |
 | S9 The GPU inference platform | 28 | 69,130 | 28 | 225.5 | <!-- size:s9 -->48.5<!-- /size --> |
-| S10 Electives | 86 | 146,257 | 60 | 477.9 | <!-- size:s10 -->183.9<!-- /size --> |
+| S10 Electives | 86 | 146,257 | 60 | 477.9 | <!-- size:s10 -->184.9<!-- /size --> |
 
 The main route, S0 to S9, is 114 chapters, 252,800 lines and 113 labs: about
 835.3 hours. The electives, S10, are 86 chapters, 146,257 lines and 60 labs:
@@ -4978,6 +4986,7 @@ than 1,000 pages while the table still has its history.
 [c07.07]: ../07-delivery/07-preview-environments-and-upgrade-waves.md
 [c07.08]: ../07-delivery/08-image-builds-and-registry-operations.md
 [c07.09]: ../07-delivery/09-ci-engines-jenkins-and-gitlab.md
+[c07.10]: ../07-delivery/10-shipping-software-into-a-cluster-you-do-not-run.md
 [c08.01]: ../08-day-2-operations/01-cluster-lifecycle.md
 [c08.02]: ../08-day-2-operations/02-backup-and-dr.md
 [c08.03]: ../08-day-2-operations/03-troubleshooting-playbook.md

@@ -20,6 +20,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ServiceAccount and more: the chapter now says to treat it as cluster-admin.
 
 ### Added
+- Chapter 07.10, "Shipping software into a cluster you do not run": a signed
+  offline bundle, a read-only preflight, an installer with one namespaced
+  Role, a support bundle without secrets and the upgrade that skips a
+  version, with a recorded lab and the programs in
+  `examples/ship-to-customer/`.
 - Chapter 20.08, "A process that takes days: durable workflows with
   Temporal": one order process that survives killed workers, undoes its
   steps, changes its code while orders are open and keeps customer data out

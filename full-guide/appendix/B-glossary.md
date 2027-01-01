@@ -2,7 +2,7 @@
 
 > **Seeded with the original guide; expanded as new Parts shipped.** Every
 > significant term and acronym introduced across the guide (currently
-> **Parts 00–15 and 18–20, 200 chapters**) appears here, with a precise 1–3
+> **Parts 00–15 and 18–20, 201 chapters**) appears here, with a precise 1–3
 > sentence definition and a link to the chapter that defines or most-covers it.
 > Definitions are deliberately brief; the linked chapter has the full
 > treatment and the "why".
@@ -340,6 +340,10 @@ your browser's find for a specific term; **bold** is the headword.
 | **`HelmRelease` (Flux)** | The `helm.toolkit.fluxcd.io/v2` object that installs and upgrades a chart for Flux. It sets drift detection and remediation: retries for a failed install or upgrade, and a rollback to the last good revision. | [07.06](../07-delivery/06-flux-in-practice.md#part-b-a-helmrelease-git-and-image-automation) |
 | **`OCIRepository` (Flux)** | A Flux source that fetches an OCI artifact from a registry, here by a semver range, and can verify its cosign signature (`verify.provider: cosign`) before anything is applied. An artifact is built once and promoted by digest. | [07.06](../07-delivery/06-flux-in-practice.md#oci-artifact-or-git-checkout-as-the-unit), [07.06](../07-delivery/06-flux-in-practice.md#part-a-install-then-manifests-as-signed-oci-artifacts) |
 | **Preview environment** | A copy of an application that exists for one open pull request. An ApplicationSet pull request generator lists the open pull requests, the template makes one Application and one namespace for each, and closing the pull request removes them through a cascading finalizer. | [07.07](../07-delivery/07-preview-environments-and-upgrade-waves.md#mental-model), [07.07](../07-delivery/07-preview-environments-and-upgrade-waves.md#the-pull-request-generator) |
+| **Offline (air-gap) bundle** | One file that carries a release to a site with no internet: the chart, every image it can pull, the size files and a signed list of checksums. | [07-delivery/10-shipping-software-into-a-cluster-you-do-not-run.md](../07-delivery/10-shipping-software-into-a-cluster-you-do-not-run.md) |
+| **Preflight check** | A read-only check of a cluster before an install that reports every problem it finds at once: version, storage, room, rights, admission and images. | [07-delivery/10-shipping-software-into-a-cluster-you-do-not-run.md](../07-delivery/10-shipping-software-into-a-cluster-you-do-not-run.md) |
+| **Support bundle** | The logs, events and object specs a customer sends to the vendor to get a fault diagnosed, with secrets and literal values left out. | [07-delivery/10-shipping-software-into-a-cluster-you-do-not-run.md](../07-delivery/10-shipping-software-into-a-cluster-you-do-not-run.md) |
+| **Required upgrade stop** | A version a customer must upgrade to before going further, because a later release builds on a change that only that version makes. | [07-delivery/10-shipping-software-into-a-cluster-you-do-not-run.md](../07-delivery/10-shipping-software-into-a-cluster-you-do-not-run.md) |
 | **Upgrade wave (RollingSync)** | A group of clusters or Applications that change together, named by a label. The ApplicationSet `RollingSync` strategy syncs one wave, moves on only when every Application in it is Healthy, and does not roll back, so the way back is a commit. | [07.07](../07-delivery/07-preview-environments-and-upgrade-waves.md#rollingsync), [07.07](../07-delivery/07-preview-environments-and-upgrade-waves.md#waves-and-cluster-upgrades) |
 
 ## Day-2 operations
