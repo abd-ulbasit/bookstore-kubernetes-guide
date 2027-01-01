@@ -1,5 +1,6 @@
 {{- if .Values.migrate.enabled }}
 {{- $requires := .Files.Get "files/requires" | trim }}
+{{- $provides := .Files.Get "files/provides" | trim }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -56,7 +57,9 @@ spec:
 {{- if $requires }}
 ---
 # The release does not carry the change it builds on, so it refuses to run on a
-# database that lacks it. A pre-upgrade hook runs before Helm changes anything.
+# database that lacks it. A database that already has this release's own change
+# is past that step, for example after a fresh install. A pre-upgrade hook runs
+# before Helm changes anything.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -83,13 +86,13 @@ spec:
             - |
               set -e
               until pg_isready -q; do sleep 2; done
-              have=$(psql -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE id LIKE '{{ $requires }}-%'")
-              if [ "$have" != 1 ]; then
+              have=$(psql -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE id LIKE '{{ $requires }}-%' OR id LIKE '{{ $provides }}-%'")
+              if [ "$have" = 0 ]; then
                 echo "upgrade refused: this database has no schema change {{ $requires }}."
                 echo "Upgrade to release {{ .Files.Get "files/stop-at" | trim }} first, then to {{ .Chart.Version }}. Nothing was changed."
                 exit 1
               fi
-              echo "schema change {{ $requires }} is present"
+              echo "schema change {{ $requires }} or {{ $provides }} is present"
           {{- include "product.containerSecurity" . | nindent 10 }}
       volumes:
         - name: tmp

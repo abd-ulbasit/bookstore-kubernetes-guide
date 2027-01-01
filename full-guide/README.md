@@ -28,7 +28,7 @@ a command line, Git and Docker, no Kubernetes knowledge and no cloud account.
     The full course, Parts 00 to 09: secure, observe, scale, deliver and
     recover the app.
 
-    <!-- size:production -->72 chapters, about 100 hours<!-- /size -->
+    <!-- size:production -->73 chapters, about 105 hours<!-- /size -->
 
 -   **[Build and run a platform](appendix/E-learning-paths.md#path-3)**
 
@@ -58,7 +58,7 @@ a command line, Git and Docker, no Kubernetes knowledge and no cloud account.
 </div>
 
 The hours add up the times that the chapters give. Reading every line and
-running every lab takes longer: the full course in production is then <!-- size:upper-production -->about 465 hours<!-- /size -->.
+running every lab takes longer: the full course in production is then <!-- size:upper-production -->about 470 hours<!-- /size -->.
 [The longer figure for each goal](how-to-use.md#how-the-hours-are-counted).
 
 ## What you can do after each Part
