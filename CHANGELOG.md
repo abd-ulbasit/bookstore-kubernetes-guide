@@ -20,6 +20,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ServiceAccount and more: the chapter now says to treat it as cluster-admin.
 
 ### Added
+- Chapter 20.08, "A process that takes days: durable workflows with
+  Temporal": one order process that survives killed workers, undoes its
+  steps, changes its code while orders are open and keeps customer data out
+  of the engine's database, with a recorded lab and the program in
+  `examples/services/fulfilment/`.
 - A lab that a script runs now says so, "Run it with its script.", before the
   blocks it quotes, and "How to use" explains the two kinds of lab. A unit test
   asks for the sentence where a chapter calls a function that only its lab
