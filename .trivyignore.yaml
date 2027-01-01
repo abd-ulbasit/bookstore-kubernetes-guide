@@ -87,6 +87,13 @@ misconfigurations:
       - full-guide/examples/bookstore/operators/second-tenant.yaml
     statement: "The tenant admin Role creates and edits Services in tenant-acme, because a tenant exposes its own workloads (chapter 08.04). It grants no write on endpoints, endpointslices, NetworkPolicies or Ingresses, and a Service selects only Pods in its own namespace, so the networking reach stops at tenant-acme."
     expired_at: 2027-06-30
+  # The installer Role of 07.10: one namespace, applied by the customer.
+  - id: KSV-0056
+    paths:
+      - full-guide/07-delivery/10-shipping-software-into-a-cluster-you-do-not-run.md
+      - full-guide/examples/ship-to-customer/admin/cluster-admin.yaml
+    statement: "The installer Role creates and edits the product's Services and NetworkPolicies in one namespace, p07-10-shop, because the release ships them (chapter 07.10, step 5). It is a namespaced Role, so the reach stops there."
+    expired_at: 2027-12-31
   # The provider's ClusterRole writes NetworkPolicies in each tenant namespace
   # (chapter 11.10, Threats and controls, E10). Trivy flags the write verbs.
   - id: KSV-0056

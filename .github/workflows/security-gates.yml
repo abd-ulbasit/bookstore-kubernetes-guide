@@ -261,6 +261,9 @@ jobs:
           echo "${TRIVY_SHA256}  trivy.tar.gz" | sha256sum --check --strict
           sudo tar --extract --gzip --file trivy.tar.gz --directory /usr/local/bin trivy
           rm trivy.tar.gz
+      # The 07.10 chart takes the Bookstore chart as a file:// dependency, which
+      # is not committed; without it the chart does not render.
+      - run: helm dependency build full-guide/examples/ship-to-customer/chart
       # The scripts run directly, not through make: GNU Make turns the gate's
       # exit 1 (a chapter failed) and exit 2 (the gate aborted) into the same 2.
       - name: G1+G2, the whole guide and the example trees
@@ -418,6 +421,9 @@ jobs:
           echo "${TRIVY_SHA256}  trivy.tar.gz" | sha256sum --check --strict
           sudo tar --extract --gzip --file trivy.tar.gz --directory /usr/local/bin trivy
           rm trivy.tar.gz
+      # The 07.10 chart takes the Bookstore chart as a file:// dependency, which
+      # is not committed; without it the chart does not render.
+      - run: helm dependency build full-guide/examples/ship-to-customer/chart
       - name: G5, both registries against the tree
         run: make gates-registry PY=python
 

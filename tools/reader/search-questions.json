@@ -10,6 +10,8 @@
     "search was built, and the rest around a review of it."
   ],
   "questions": [
+    {"ask": "install helm chart in an air-gapped customer cluster", "want": ["07.10"], "kind": "task"},
+    {"ask": "support bundle without secrets", "want": ["07.10"], "kind": "task"},
     {"ask": "CrashLoopBackOff", "want": ["08.03", "19.03"], "kind": "error"},
     {"ask": "ImagePullBackOff", "want": ["08.03", "19.03"], "kind": "error"},
     {"ask": "pod stuck pending", "want": ["04.01", "08.03"], "kind": "error"},

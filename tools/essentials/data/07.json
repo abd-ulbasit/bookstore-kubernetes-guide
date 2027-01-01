@@ -429,5 +429,37 @@
    }
   ],
   "note": "Step 11 (6,300 words) stays: it is the control that contains the privileged build namespace."
+ },
+ "07-delivery/10-shipping-software-into-a-cluster-you-do-not-run.md": {
+  "fold": [
+   {
+    "id": "who-runs-it-decides-what-you-must-build",
+    "why": "comparison of delivery models"
+   },
+   {
+    "id": "lab-header",
+    "why": "versions and footprint of the run"
+   },
+   {
+    "id": "step-9-diagnose-from-the-bundle-alone",
+    "why": "diagnosis exercises, nothing later depends on them"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "living-with-a-product-you-cannot-see",
+    "why": "policy judgements, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "deep internals"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
  }
 }
