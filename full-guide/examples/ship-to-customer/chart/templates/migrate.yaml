@@ -27,6 +27,7 @@ spec:
     metadata:
       labels: { app: db-migrate }   # the base chart's NetworkPolicy label
     spec:
+      serviceAccountName: migrate-sa   # the base chart's, for database Jobs
       restartPolicy: Never
       {{- include "product.podSecurity" . | nindent 6 }}
       containers:
@@ -39,6 +40,17 @@ spec:
               set -e
               until pg_isready -q; do sleep 2; done
               psql -v ON_ERROR_STOP=1 -q -c 'CREATE TABLE IF NOT EXISTS schema_migrations (id text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())'
+              {{- if $requires }}
+              # The same test as the upgrade gate. An install over a kept volume
+              # runs no pre-upgrade hook, so it has to be here too.
+              n=$(psql -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations")
+              have=$(psql -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE id LIKE '{{ $requires }}-%' OR id LIKE '{{ $provides }}-%'")
+              if [ "$n" != 0 ] && [ "$have" = 0 ]; then
+                echo "install refused: this database has no schema change {{ $requires }}."
+                echo "Upgrade to release {{ .Files.Get "files/stop-at" | trim }} first, then to {{ .Chart.Version }}. No schema change was applied."
+                exit 1
+              fi
+              {{- end }}
               for f in /migrations/*.sql; do
                 id=$(basename "$f" .sql)
                 if [ "$(psql -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE id='$id'")" = 1 ]; then
@@ -75,6 +87,7 @@ spec:
     metadata:
       labels: { app: db-migrate }
     spec:
+      serviceAccountName: migrate-sa
       restartPolicy: Never
       {{- include "product.podSecurity" . | nindent 6 }}
       containers:

@@ -1,7 +1,7 @@
 # Runner recording for 07-delivery/10-shipping-software-into-a-cluster-you-do-not-run.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53201552040 (attempt 1)
-# Commit: 5b16d0374894108b2dcfdcde2e5411ab519598d4
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53216304877 (attempt 1)
+# Commit: d1d3afdcea9f0124bbe7af5f7f1a7b71d6d04cc3
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -33,43 +33,43 @@ gofmt, vet and staticcheck: clean
 $ (cd "$SHIP" && go test -race -count=1 ./... 2>&1) | tee "$work/test.log"
 ?       bookstore.example/ship-to-customer/cmd/collect  [no test files]
 ?       bookstore.example/ship-to-customer/cmd/preflight    [no test files]
-ok      bookstore.example/ship-to-customer/internal/collect 1.967s
-ok      bookstore.example/ship-to-customer/internal/preflight   2.128s
-ok      bookstore.example/ship-to-customer/internal/release 2.561s
+ok      bookstore.example/ship-to-customer/internal/collect 1.728s
+ok      bookstore.example/ship-to-customer/internal/preflight   1.691s
+ok      bookstore.example/ship-to-customer/internal/release 2.219s
 
 check: every test passes with the race detector: ok
 $ (cd "$SHIP" && go test -count=1 -v -run 'Minimum|Setting' ./internal/release/ | grep -E 'size |reads ')
-    release_test.go:89: size small  renders to cpu=800m memory=1408Mi
-    release_test.go:89: size medium renders to cpu=2275m memory=2784Mi
-    release_test.go:89: size large  renders to cpu=7650m memory=7744Mi
-    release_test.go:115: catalog         reads DB_DSN LOG_LEVEL PORT REDIS_ADDR
-    release_test.go:115: orders          reads AMQP_URL DB_DSN LOG_LEVEL PORT
-    release_test.go:115: payments-worker reads AMQP_URL LOG_LEVEL PORT
+    release_test.go:122: size small  renders to cpu=800m memory=1408Mi
+    release_test.go:122: size medium renders to cpu=2275m memory=2784Mi
+    release_test.go:122: size large  renders to cpu=7650m memory=7744Mi
+    release_test.go:148: catalog         reads DB_DSN LOG_LEVEL PORT REDIS_ADDR
+    release_test.go:148: orders          reads AMQP_URL DB_DSN LOG_LEVEL PORT
+    release_test.go:148: payments-worker reads AMQP_URL LOG_LEVEL PORT
 
 ## step 2b: deliberate: the image list as someone would write it by hand, without the image only a hook uses
 $ (cd "$SHIP" && IMAGES_FILE="$work/hand-images.txt" go test -count=1 -run ImageList ./internal/release/) | tee "$work/hand.log"
---- FAIL: TestImageListMatchesEveryRender (0.41s)
+--- FAIL: TestImageListMatchesEveryRender (0.27s)
     release_test.go:70: the chart renders busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028 and the list does not have it
 FAIL
-FAIL    bookstore.example/ship-to-customer/internal/release 0.412s
+FAIL    bookstore.example/ship-to-customer/internal/release 0.279s
 FAIL
 
 check: the hand-written list fails the release: ok
 ## step 2c: deliberate: a setting the program reads is missing in the chart
 $ (cd "$SHIP" && CHART_DIR="$work/drift" go test -count=1 -run Setting ./internal/release/ | grep -vE 'reads [A-Z_ ]+$') | tee "$work/drift.log"
---- FAIL: TestChartSetsEverySettingTheProgramReads (0.08s)
-    release_test.go:112: orders reads LOG_LEVEL and the chart does not set it
+--- FAIL: TestChartSetsEverySettingTheProgramReads (0.05s)
+    release_test.go:145: orders reads LOG_LEVEL and the chart does not set it
 FAIL
-FAIL    bookstore.example/ship-to-customer/internal/release 0.081s
+FAIL    bookstore.example/ship-to-customer/internal/release 0.055s
 FAIL
 
 check: the missing setting fails the release: ok
 ## step 3: the customer's cluster, and then no route out of it
 $ docker exec $NODE ip route | sed 's/[0-9]\{1,3\}\(\.[0-9]\{1,3\}\)\{3\}/x.x.x.x/g'
 default via x.x.x.x dev eth0 
-x.x.x.x dev vethcd9d280e scope host 
-x.x.x.x dev vethafaf32ca scope host 
-x.x.x.x dev veth4c95ea00 scope host 
+x.x.x.x dev vethf9804c8c scope host 
+x.x.x.x dev vethb713ec5d scope host 
+x.x.x.x dev veth5793b5c7 scope host 
 x.x.x.x/16 dev eth0 proto kernel scope link src x.x.x.x 
 
 $ docker exec $NODE sh -c 'ip route del default; ip -6 route del default 2>/dev/null; ip route show default | wc -l'
@@ -82,7 +82,7 @@ Head \"https://registry-1.docker.io/v2/library/busybox/manifests/sha256:5b0da975
 check: the node cannot pull from a public registry: ok
 $ kubectl get nodes
 NAME                            STATUS   ROLES           AGE   VERSION
-p07-10-customer-control-plane   Ready    control-plane   26s   v1.37.0
+p07-10-customer-control-plane   Ready    control-plane   25s   v1.37.0
 
 check: the API server is still reachable: ok
 ## step 4: the bundle (first built from the hand-written list), carried in and checked with no network
@@ -129,14 +129,14 @@ REFUSED: a file that SHA256SUMS does not list: ./admin/SHA256SUMS-extra.yaml
 check: an added file is refused: ok
 ## step 4e: load the images into the customer's registry and point the chart at it
 $ cat carried/images.lock | awk '{print $1, substr($2,1,19) "..."}'; grep -E '^  (catalog|redis):' images.values.yaml | cut -c1-110
-catalog sha256:5086bd1559fa...
-storefront sha256:9ef7f7c9c8bd...
-orders sha256:a3c8af9cf207...
-payments-worker sha256:362e3787c79a...
+catalog sha256:2b2fc126fe57...
+storefront sha256:d70e9454a8e9...
+orders sha256:22a3f4692c00...
+payments-worker sha256:91735c823d0d...
 postgres sha256:b95b87e93ceb...
 redis sha256:a7aad8255419...
 rabbitmq sha256:9cfb7e92ae7d...
-  catalog: { image: { repository: p07-10-registry:5000/bookstore/catalog, digest: "sha256:5086bd1559fa6d9716f0
+  catalog: { image: { repository: p07-10-registry:5000/bookstore/catalog, digest: "sha256:2b2fc126fe576ca1bb16
   redis: { image: { repository: p07-10-registry:5000/bookstore/redis, digest: "sha256:a7aad82554197a54c653388b
 
 ## step 5: what needs a cluster administrator, and what the installer may do
@@ -205,7 +205,7 @@ PASS admission     admission accepts the Pods of all 12 workloads (server dry ru
 check: the clean cluster passes every check: ok
 ## step 6c: the large size does not fit this cluster
 $ preflight_run large | grep -A1 ' room '
-FAIL room          need cpu=7650m memory=7744Mi; schedulable nodes allocate cpu=4 memory=16365588Ki
+FAIL room          need cpu=7650m memory=7744Mi; schedulable nodes allocate cpu=4 memory=16366600Ki
      to do:        raise the quota or add nodes, or choose a smaller size
 
 ## step 7: deliberate: install the bundle that was built from the hand-written list
@@ -216,13 +216,13 @@ Error: failed post-install: 1 error occurred:
 
 
 
-real    2m15.793s
-user    0m0.893s
-sys 0m0.143s
+real    2m20.261s
+user    0m0.555s
+sys 0m0.128s
 
 $ kubectl -n $NS get events --field-selector reason=Failed -o jsonpath='{range .items[*]}{.involvedObject.name}{": "}{.message}{"\n"}{end}' | grep -m2 busybox | sed 's/[0-9]\{1,3\}\(\.[0-9]\{1,3\}\)\{3\}/x.x.x.x/g; s/\[[0-9a-f:]*\]/[x::x]/g' | cut -c1-230
 kubectl -n $NS get job product-smoke; helm list -n $NS -o json | jq -r '.[] | .name + " " + .status'
-product-smoke-6l8m2: Failed to pull image "busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028": failed to pull and unpack image "docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b
+product-smoke-dpsd8: Failed to pull image "busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028": failed to pull and unpack image "docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b
 NAME            STATUS   COMPLETIONS   DURATION   AGE
 product-smoke   Failed   0/1           101s       101s
 shop failed
@@ -238,20 +238,20 @@ NAMESPACE: p07-10-shop
 STATUS: deployed
 REVISION: 1
 
-real    0m35.041s
-user    0m0.937s
-sys 0m0.153s
+real    0m38.772s
+user    0m0.579s
+sys 0m0.136s
 
 $ kubectl -n $NS get pods -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,IMAGE:.spec.containers[0].image' | sed 's/@sha256:\(.\{12\}\).*/@sha256:\1.../'
 NAME                               PHASE     IMAGE
-catalog-79cc8689bf-7jmff           Running   p07-10-registry:5000/bookstore/catalog@sha256:5086bd1559fa...
-orders-6787df77df-n5qsw            Running   p07-10-registry:5000/bookstore/orders@sha256:a3c8af9cf207...
-payments-worker-69d7c6c866-nx7t5   Running   p07-10-registry:5000/bookstore/payments-worker@sha256:362e3787c79a...
+catalog-6ddbc867cc-2knch           Running   p07-10-registry:5000/bookstore/catalog@sha256:2b2fc126fe57...
+orders-c9b9956bd-8lmgs             Running   p07-10-registry:5000/bookstore/orders@sha256:22a3f4692c00...
+payments-worker-68c475f475-zxl6z   Running   p07-10-registry:5000/bookstore/payments-worker@sha256:91735c823d0d...
 postgres-0                         Running   p07-10-registry:5000/bookstore/postgres@sha256:b95b87e93ceb...
-rabbitmq-7f5d5f96-hk6mv            Running   p07-10-registry:5000/bookstore/rabbitmq@sha256:9cfb7e92ae7d...
-redis-746489644-drk2l              Running   p07-10-registry:5000/bookstore/redis@sha256:a7aad8255419...
-reports-7b8d88bf87-q57fp           Running   p07-10-registry:5000/bookstore/postgres@sha256:b95b87e93ceb...
-storefront-5884c87687-p9jjf        Running   p07-10-registry:5000/bookstore/storefront@sha256:9ef7f7c9c8bd...
+rabbitmq-7f5d5f96-7mms9            Running   p07-10-registry:5000/bookstore/rabbitmq@sha256:9cfb7e92ae7d...
+redis-746489644-6dpjt              Running   p07-10-registry:5000/bookstore/redis@sha256:a7aad8255419...
+reports-65c9b9b895-ls9lm           Running   p07-10-registry:5000/bookstore/postgres@sha256:b95b87e93ceb...
+storefront-8697547dbc-rpr6n        Running   p07-10-registry:5000/bookstore/storefront@sha256:d70e9454a8e9...
 
 check: the release is deployed: ok
 check: every image comes from the customer's registry: ok
@@ -260,12 +260,12 @@ $ "$SHIP/simple-collect.sh" installer.kubeconfig $NS simple.tar.gz && rm -rf sim
 
 $ (cd simple/dump && grep -rc "$MARKER" . | grep -v ':0$' | sort); echo "in base64: $(grep -rc "$(printf %s "$MARKER" | base64)" simple/dump | awk -F: '{s+=$2} END {print s}')"
 ./describe.txt:2
-./logs/reports-7b8d88bf87-q57fp.log:1
+./logs/reports-65c9b9b895-ls9lm.log:1
 ./objects.yaml:2
 in base64: 1
 
 $ collect -marker "$MARKER" simple.tar.gz
-  1 in dump/logs/reports-7b8d88bf87-q57fp.log
+  1 in dump/logs/reports-65c9b9b895-ls9lm.log
   2 in dump/describe.txt
   2 in dump/objects.yaml
   4 in dump/secrets.yaml
@@ -279,7 +279,7 @@ after gunzip: 3 times
 
 ## step 8c: the collector that takes a fixed list, drops values and redacts
 $ collect -kubeconfig installer.kubeconfig -namespace $NS -out support.tar.gz; collect -marker "$MARKER" support.tar.gz
-wrote 21 files, 13202 bytes compressed
+wrote 21 files, 13366 bytes compressed
 marker found 0 times
 
 check: no marker in support.tar.gz: ok
@@ -296,23 +296,23 @@ miss things: open the logs.
 | version.txt | 8 | 0 |
 | nodes.txt | 151 | 0 |
 | storageclasses.txt | 56 | 0 |
-| events.txt | 20605 | 0 |
+| events.txt | 21566 | 0 |
 | secrets.txt | 129 | 0 |
 | helm-releases.txt | 40 | 0 |
 | configmaps.txt | 169 | 0 |
 | quotas.txt | 0 | 0 |
 | volumeclaims.txt | 28 | 0 |
-| workloads.yaml | 15825 | 0 |
+| workloads.yaml | 16866 | 0 |
 | networkpolicies.yaml | 4149 | 0 |
-| pods.txt | 634 | 0 |
-| logs/catalog-79cc8689bf-7jmff_catalog.log | 1103 | 0 |
-| logs/orders-6787df77df-n5qsw_orders.log | 964 | 0 |
-| logs/payments-worker-69d7c6c866-nx7t5_payments-worker.log | 386 | 0 |
-| logs/postgres-0_postgres.log | 3446 | 0 |
-| logs/rabbitmq-7f5d5f96-hk6mv_rabbitmq.log | 21804 | 0 |
-| logs/redis-746489644-drk2l_redis.log | 488 | 0 |
-| logs/reports-7b8d88bf87-q57fp_reports.log | 501 | 1 |
-| logs/storefront-5884c87687-p9jjf_storefront.log | 675 | 0 |
+| pods.txt | 633 | 0 |
+| logs/catalog-6ddbc867cc-2knch_catalog.log | 1103 | 0 |
+| logs/orders-c9b9956bd-8lmgs_orders.log | 965 | 0 |
+| logs/payments-worker-68c475f475-zxl6z_payments-worker.log | 386 | 0 |
+| logs/postgres-0_postgres.log | 3615 | 0 |
+| logs/rabbitmq-7f5d5f96-7mms9_rabbitmq.log | 21803 | 0 |
+| logs/redis-746489644-6dpjt_redis.log | 488 | 0 |
+| logs/reports-65c9b9b895-ls9lm_reports.log | 502 | 1 |
+| logs/storefront-8697547dbc-rpr6n_storefront.log | 675 | 0 |
 
 $ grep -h 'connecting to' support/logs/reports-*.log | head -1 | sed 's/@postgres[^/]*/@<postgres>/'; cat support/helm-releases.txt; grep -h -B1 -A1 'REPORT_DSN' support/workloads.yaml | head -6
 reports: connecting to postgresql://bookstore:REDACTED@<postgres>/bookstore
@@ -324,14 +324,14 @@ release=shop revision=1 status=deployed
 ## step 9: break the install, then read only the bundle. Break 1
 $ kubectl -n $NS create quota team-budget --hard=requests.memory=600Mi && sleep 3 && kubectl -n $NS delete pod -l app=orders
 resourcequota/team-budget created
-pod "orders-6787df77df-n5qsw" deleted from p07-10-shop namespace
+pod "orders-c9b9956bd-8lmgs" deleted from p07-10-shop namespace
 
 check: no marker in break1.tar.gz: ok
 $ echo "orders pods listed: $(grep -c '^orders-' break1/pods.txt)"
 grep -m1 'FailedCreate ReplicaSet/orders' break1/events.txt | cut -c1-260
 cat break1/quotas.txt
 orders pods listed: 0
-Warning FailedCreate ReplicaSet/orders-6787df77df x1: Error creating: pods "orders-6787df77df-2x4r5" is forbidden: exceeded quota: team-budget, requested: requests.memory=64Mi, used: requests.memory=800Mi, limited: requests.memory=600Mi
+Warning FailedCreate ReplicaSet/orders-c9b9956bd x1: Error creating: pods "orders-c9b9956bd-2vgmw" is forbidden: exceeded quota: team-budget, requested: requests.memory=64Mi, used: requests.memory=800Mi, limited: requests.memory=600Mi
 team-budget requests.memory used=736Mi hard=600Mi
 
 check: the bundle names the quota: ok
@@ -340,7 +340,7 @@ check: no marker in break2.tar.gz: ok
 $ grep -A1 '^reports-' break2/pods.txt | cut -c1-200
 grep -h -m1 'password authentication failed' break2/logs/reports-*.log | sed 's/[0-9]\{1,3\}\(\.[0-9]\{1,3\}\)\{3\}/x.x.x.x/g' | cut -c1-200
 grep -h -m1 'query failed' break2/logs/reports-*.log
-reports-7b8d88bf87-q57fp phase=Running Ready=False(ContainersNotReady: containers with unready status: [reports]) ContainersReady=False(ContainersNotReady: containers with unready status: [reports])
+reports-65c9b9b895-ls9lm phase=Running Ready=False(ContainersNotReady: containers with unready status: [reports]) ContainersReady=False(ContainersNotReady: containers with unready status: [reports])
   reports ready=false restarts=0 running
 psql: error: connection to server at "postgres.p07-10-shop.svc.cluster.local" (x.x.x.x), port 5432 failed: FATAL:  password authentication failed for user "bookstore"
 reports: query failed
@@ -351,18 +351,18 @@ check: no marker in break3.tar.gz: ok
 $ grep -A1 '^orders-' break3/pods.txt | grep -m1 -E 'waiting=' | cut -c1-230
 grep -E '^(Warning|Normal) (Failed|BackOff) Pod/orders' break3/events.txt | head -2 | cut -c1-230
   orders ready=false restarts=0 waiting=ErrImagePull rpc error: code = NotFound desc = failed to pull and unpack image "p07-10-registry:5000/bookstore/orders@sha256:0000000000000000000000000000000000000000000000000000000000000000"
-Normal BackOff Pod/orders-785578f94-tqzz7 x2: Back-off pulling image "p07-10-registry:5000/bookstore/orders@sha256:0000000000000000000000000000000000000000000000000000000000000000"
-Warning Failed Pod/orders-785578f94-tqzz7 x2: Error: ErrImagePull
+Normal BackOff Pod/orders-6d754445bb-xpnwt x2: Back-off pulling image "p07-10-registry:5000/bookstore/orders@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+Warning Failed Pod/orders-6d754445bb-xpnwt x2: Error: ErrImagePull
 
 check: the bundle shows the image the registry does not have: ok
 ## footprint, with the customer's cluster running
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' | grep p07-10
 if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; fi
-p07-10-vendor-registry 15.38MiB / 15.61GiB
-p07-10-registry 27.04MiB / 15.61GiB
-p07-10-customer-control-plane 935.8MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=731
-full avg10=0.00 avg60=0.00 avg300=0.00 total=29
+p07-10-vendor-registry 15.06MiB / 15.61GiB
+p07-10-registry 27.82MiB / 15.61GiB
+p07-10-customer-control-plane 935MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=62
+full avg10=0.00 avg60=0.00 avg300=0.00 total=59
 
 ## step 10: the upgrade that skips a version, rehearsed on the vendor's own cluster
 $ money
@@ -418,6 +418,24 @@ REVISION: 2
 schema changes: 001-invoices 003-drop-amount
 
 check: a fresh install of 1.2 can be upgraded: ok
+## step 10d, last: deliberate: uninstall 1.0, then install the gated 1.2 over the volume it leaves
+$ helm uninstall shop -n $NS --wait; kubectl -n $NS delete job --all >/dev/null; kubectl -n $NS get pvc -o name
+release "shop" uninstalled
+persistentvolumeclaim/data-postgres-0
+
+$ to 1.2-gated 1.2 2>&1 | grep -m1 -i 'error' | cut -c1-160; kubectl -n $NS logs job/product-migrate 2>/dev/null
+Error: failed post-install: 1 error occurred:
+NOTICE:  relation "schema_migrations" already exists, skipping
+install refused: this database has no schema change 002.
+Upgrade to release 1.1.0 first, then to 1.2.0. No schema change was applied.
+
+$ helm history shop -n $NS -o json | jq -r '.[] | "\(.revision) \(.chart) \(.status)"'; money
+1 bookstore-product-1.2.0 failed
+columns: id, customer, amount
+rows=1000 sum(amount)=48015.00
+schema changes: 001-invoices
+
+check: the refused install changed no data: ok
 ## step 10e: fix B: 1.2 carries every earlier change, in order
 $ to 1.2-cumulative 1.2 | grep -E '^STATUS'; money
 STATUS: deployed
@@ -429,9 +447,9 @@ check: straight from 1.0 the amounts survive: ok
 ## footprint, with the vendor's cluster running
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' | grep p07-10
 if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; fi
-p07-10-vendor-control-plane 671.9MiB / 15.61GiB
-p07-10-vendor-registry 15.38MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=738
-full avg10=0.00 avg60=0.00 avg300=0.00 total=36
+p07-10-vendor-control-plane 693.4MiB / 15.61GiB
+p07-10-vendor-registry 15.16MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=84
+full avg10=0.00 avg60=0.00 avg300=0.00 total=80
 
 ## result: 0 check(s) failed

@@ -14,6 +14,7 @@ spec:
     metadata:
       labels: { app: cleanup }   # reuses the batch edge to postgres
     spec:
+      serviceAccountName: product
       {{- include "product.podSecurity" . | nindent 6 }}
       containers:
         - name: reports

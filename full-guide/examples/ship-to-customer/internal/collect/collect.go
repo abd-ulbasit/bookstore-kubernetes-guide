@@ -204,7 +204,7 @@ func dropHandler(exec *corev1.ExecAction, get *corev1.HTTPGetAction) {
 // annotations. Names and references stay.
 func workloads(ctx context.Context, c kubernetes.Interface, ns string) ([]byte, error) {
 	var out []byte
-	add := func(kind, name string, replicas any, spec corev1.PodSpec, status any) error {
+	add := func(kind, name string, replicas any, spec corev1.PodSpec, status any, more ...any) error {
 		for _, list := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
 			for i := range list {
 				list[i].Command, list[i].Args = nil, nil
@@ -227,8 +227,12 @@ func workloads(ctx context.Context, c kubernetes.Interface, ns string) ([]byte, 
 				}
 			}
 		}
-		b, err := yaml.Marshal(map[string]any{"kind": kind, "name": name, "replicas": replicas, "status": status,
-			"containers": spec.Containers, "initContainers": spec.InitContainers})
+		doc := map[string]any{"kind": kind, "name": name, "replicas": replicas, "status": status,
+			"containers": spec.Containers, "initContainers": spec.InitContainers}
+		for i := 0; i+1 < len(more); i += 2 {
+			doc[more[i].(string)] = more[i+1]
+		}
+		b, err := yaml.Marshal(doc)
 		out = append(append(out, "---\n"...), b...)
 		return err
 	}
@@ -257,6 +261,16 @@ func workloads(ctx context.Context, c kubernetes.Interface, ns string) ([]byte, 
 	}
 	for _, j := range jobs.Items {
 		if err := add("Job", j.Name, j.Spec.Completions, *j.Spec.Template.Spec.DeepCopy(), j.Status); err != nil {
+			return nil, err
+		}
+	}
+	crons, err := c.BatchV1().CronJobs(ns).List(ctx, all)
+	if err != nil {
+		return nil, err
+	}
+	for _, cj := range crons.Items {
+		if err := add("CronJob", cj.Name, nil, *cj.Spec.JobTemplate.Spec.Template.Spec.DeepCopy(), cj.Status,
+			"schedule", cj.Spec.Schedule, "suspend", cj.Spec.Suspend); err != nil {
 			return nil, err
 		}
 	}

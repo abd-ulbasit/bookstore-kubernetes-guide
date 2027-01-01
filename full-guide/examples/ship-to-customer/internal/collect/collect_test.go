@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
@@ -19,6 +20,9 @@ const marker = "Zq7-marker-PASSWORD-91xk"
 // plain is in no Secret, so the redactor cannot learn it: only dropping the
 // places where it sits keeps it out.
 const plain = "Kp3-plain-LITERAL-55qz"
+
+// dsnPassword is known only as part of a Secret's URL, and is logged bare.
+const dsnPassword = "Bn6-inside-a-DSN-40wq"
 
 // Passwords in URLs that no Secret holds: only the pattern can remove them.
 var urlPasswords = []string{"urlpw-only-pattern-31", "emptyuser-pw-77", "ss-tail-88"}
@@ -70,11 +74,20 @@ func cluster() *fake.Clientset {
 			PostStart: &corev1.LifecycleHandler{Exec: exec()},
 			PreStop:   &corev1.LifecycleHandler{HTTPGet: get()},
 		},
-	}}}
+	}},
+		InitContainers: []corev1.Container{{
+			Name: "wait", Image: "postgres",
+			Env:     []corev1.EnvVar{{Name: "LICENCE", Value: plain}},
+			Command: []string{"sh", "-c", "check " + plain},
+		}},
+	}
 	return fake.NewClientset(
+		&batchv1.CronJob{ObjectMeta: meta("cleanup"), Spec: batchv1.CronJobSpec{Schedule: "*/5 * * * *",
+			JobTemplate: batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: pod}}}}},
 		&appsv1.Deployment{ObjectMeta: meta("reports"), Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: pod}}},
 		&corev1.Pod{ObjectMeta: meta("reports-1"), Spec: pod},
-		&corev1.Secret{ObjectMeta: meta("db-credentials"), Data: map[string][]byte{"POSTGRES_PASSWORD": []byte(marker)}},
+		&corev1.Secret{ObjectMeta: meta("db-credentials"), Data: map[string][]byte{"POSTGRES_PASSWORD": []byte(marker),
+			"REPORT_DSN": []byte("postgres://u:" + dsnPassword + "@db/x")}},
 		&corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: "sh.helm.release.v1.shop.v1", Namespace: "shop",
 				Labels: map[string]string{"owner": "helm", "name": "shop", "version": "1", "status": "deployed"}},
@@ -93,6 +106,7 @@ func TestBundleHoldsNoSecret(t *testing.T) {
 		return []byte("connecting to postgres://bookstore:" + marker + "@postgres:5432/bookstore\n" +
 			"token " + base64.StdEncoding.EncodeToString([]byte(marker)) + "\n" +
 			"password=hunter2-not-in-any-secret\n" +
+			"authentication failed for " + dsnPassword + "\n" +
 			"db postgres://u:" + urlPasswords[0] + "@db/x\n" +
 			"cache redis://:" + urlPasswords[1] + "@redis:6379\n" +
 			"db postgres://u:p@" + urlPasswords[2] + "@db/x\n"), nil
@@ -111,7 +125,7 @@ func TestBundleHoldsNoSecret(t *testing.T) {
 		if n := Count(data, plain); n != 0 {
 			t.Errorf("%s holds a literal that should have been dropped %d times:\n%s", name, n, data)
 		}
-		for _, pw := range urlPasswords {
+		for _, pw := range append([]string{dsnPassword}, urlPasswords...) {
 			if Count(data, pw) != 0 {
 				t.Errorf("%s holds the URL password %q:\n%s", name, pw, data)
 			}
@@ -120,6 +134,11 @@ func TestBundleHoldsNoSecret(t *testing.T) {
 	for _, want := range []string{"INDEX.md", "workloads.yaml", "events.txt", "secrets.txt", "helm-releases.txt", "logs/reports-1_reports.log"} {
 		if _, ok := b.Files[want]; !ok {
 			t.Errorf("no %s in the bundle", want)
+		}
+	}
+	for _, want := range []string{"kind: CronJob", "*/5 * * * *"} {
+		if !strings.Contains(string(b.Files["workloads.yaml"]), want) {
+			t.Errorf("workloads.yaml does not say %q", want)
 		}
 	}
 	if !strings.Contains(string(b.Files["secrets.txt"]), "POSTGRES_PASSWORD") {
