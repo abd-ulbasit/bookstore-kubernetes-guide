@@ -48,6 +48,7 @@ FAILED=0 REV=0
 work=$(mktemp -d) && cd "$work" || exit 1
 cleanup() {
   kubectl delete ns "$NS" --ignore-not-found --wait=false >/dev/null 2>&1
+  docker exec "$cluster-control-plane" crictl rmi "docker.io/$V1" "docker.io/$V2" >/dev/null 2>&1
   docker image rm "$V1" "$V2" >/dev/null 2>&1
   chmod -R u+w "$work" 2>/dev/null
   rm -rf "$work"
@@ -533,7 +534,7 @@ CMD
 
 # fixed HOW: with requests failing, do HOW and time the last failure.
 fixed() {
-  local t0 out
+  local t0 out err
   probe clean -quiet 8s >clean.txt 2>&1 &
   local pid=$!
   sleep 2
@@ -546,7 +547,8 @@ fixed() {
   wait $pid
   out=$(grep -o 'last_failure_ms=[0-9]*' clean.txt | cut -d= -f2)
   [ -n "$out" ] || { fail "$1: $(cat clean.txt)"; return; }
-  echo "$1: last failed request $(secs "$t0" "$out")s after the command"
+  err=$(grep -o 'new_error_ms=[0-9]*' clean.txt | cut -d= -f2)
+  echo "$1: last failed request $(secs "$t0" "$out")s, last new-error $(secs "$t0" "$err")s; failed: $(sed 's/.*new_error_ms=[0-9]* //' clean.txt)"
 }
 
 step6() {

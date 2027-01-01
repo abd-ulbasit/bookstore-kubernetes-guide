@@ -68,7 +68,11 @@ func serve() error {
 	s := books.NewServer(books.NewFlags(client, os.Getenv("KILL_SWITCH_DEFAULT") != "false"), reg,
 		books.Options{ReadTwice: os.Getenv("READ_FLAG_TWICE") == "true", Work: work})
 	srv := &http.Server{Addr: ":8080", Handler: s.Handler(reg), ReadHeaderTimeout: 5 * time.Second}
+	// ListenAndServe returns as soon as Shutdown starts, so wait for the
+	// requests in flight before the process exits.
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -78,6 +82,7 @@ func serve() error {
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	<-drained
 	return nil
 }
 

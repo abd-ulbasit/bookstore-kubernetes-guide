@@ -43,6 +43,8 @@ func TestSearchAndMetrics(t *testing.T) {
 		`books_search_total{engine="new",outcome="error"} 1`,
 		`books_search_total{engine="old",outcome="ok"} 1`,
 		`feature_flag_evaluations_total{error_code="",flag="search-new-engine",reason="TARGETING_MATCH",variant="on"} 1`,
+		// A second read of the flag in one request makes this 2.
+		`feature_flag_evaluations_total{error_code="",flag="search-new-engine",reason="TARGETING_MATCH",variant="off"} 1`,
 		`feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="STATIC",variant="on"} 2`,
 	} {
 		if !strings.Contains(w.Body.String(), want) {

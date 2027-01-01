@@ -185,18 +185,26 @@ func load(url string, duration time.Duration) {
 }
 
 // clean sends the query the new engine cannot answer until no request has
-// failed for the quiet period, and prints when the last failure was.
+// failed for the quiet period. It prints when the last failure was, when the
+// new engine last answered with an error, and how each failure ended.
 func clean(url string, quiet, limit time.Duration) error {
 	// A new connection for every request, so that the Service spreads them
 	// over all the Pods.
 	client.Transport = &http.Transport{DisableKeepAlives: true}
-	last, failed := time.Now(), 0
+	last, failed := time.Now(), map[string]int{}
+	var engineError time.Time
 	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		if o := outcome(search(url, "user-00001", "", "clean", "python+3")); o != "old" {
 			last = time.Now()
-			failed++
+			failed[o]++
+			if o == "new-error" {
+				engineError = last
+			}
 		} else if time.Since(last) >= quiet {
-			fmt.Printf("last_failure_ms=%d failed=%d\n", last.UnixMilli(), failed)
+			if engineError.IsZero() {
+				return errors.New("the new engine never failed: " + format(failed))
+			}
+			fmt.Printf("last_failure_ms=%d new_error_ms=%d %s\n", last.UnixMilli(), engineError.UnixMilli(), format(failed))
 			return nil
 		}
 	}

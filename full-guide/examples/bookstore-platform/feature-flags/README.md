@@ -42,6 +42,17 @@ this directory is the reference implementation.
 > you own. The chapter's captured lab uses flagd instead:
 > [Part 15 ch.08](../../../15-day-to-day-production-ops/08-feature-flags-and-dark-launches.md).
 
+### How Flagsmith evaluates (not run)
+
+The Flagsmith SDKs have two modes:
+
+- **Remote evaluation** calls the Flagsmith API for every flag check. It is
+  simple, and every check is a network round trip.
+- **Local evaluation** fetches the environment definition (all flags, segments
+  and rules) and evaluates in your process. The Go client fetches it every 60
+  seconds by default, and a failed refresh leaves the last definition in
+  place. A change, including a kill switch, takes up to about one interval.
+
 ### 0. Prerequisites: Flagsmith chart, Vault secrets, the Go service
 
 ```sh
@@ -208,10 +219,12 @@ spec:
 EOF
 ```
 
-The catalog is a Rollout that Argo CD manages ([15.06](../../../15-day-to-day-production-ops/06-progressive-delivery-in-production.md)),
-so the wiring goes into its container spec through a pull request. `kubectl set env`
-changes the live object, which self-heal reverts, and the audit trail shows no
-review. Add these entries to the existing `env` list of the catalog Rollout:
+The catalog is a Rollout that Argo CD manages ([15.06][c1506]), so the wiring
+goes into its container spec through a pull request. `kubectl set env` changes
+the live object, which self-heal reverts, and the audit trail shows no review.
+Add these entries to the existing `env` list of the catalog Rollout:
+
+[c1506]: ../../../15-day-to-day-production-ops/06-progressive-delivery-in-production.md
 
 ```yaml
 # In the catalog Rollout's containers[0].env (15.06), changed by pull request.
