@@ -321,5 +321,37 @@
     ]
    }
   ]
+ },
+ "20-services-behind-the-platform/08-a-process-that-takes-days.md": {
+  "fold": [
+   {
+    "id": "3c-the-static-check",
+    "why": "second check for the same fault"
+   },
+   {
+    "id": "4d-deliberate-the-same-with-no-heartbeat",
+    "why": "contrast case"
+   },
+   {
+    "id": "7e-worker-versioning",
+    "why": "second way to ship the change"
+   },
+   {
+    "id": "cited-not-run",
+    "why": "cited, not run"
+   },
+   {
+    "id": "how-it-works-under-the-hood",
+    "why": "internals"
+   },
+   {
+    "id": "rebuild-it",
+    "why": "exercise beyond self-test"
+   },
+   {
+    "id": "further-reading",
+    "why": "further reading"
+   }
+  ]
  }
 }

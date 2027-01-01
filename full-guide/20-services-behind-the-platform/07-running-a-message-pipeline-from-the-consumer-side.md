@@ -44,7 +44,8 @@ sets the retry rules, runs the dead letter topic and watches the lag. Running
 the brokers is out of scope. [Chapter 13.06][c1306] covers acknowledgements,
 in-sync replicas, the outbox, committing after the work and deduplication by
 key, and [13.05][c1305] covers change capture. This chapter links to them
-instead of repeating them.
+instead of repeating them. A process of several steps that must wait for days
+or be undone is in [20.08](08-a-process-that-takes-days.md).
 
 ## Mental model
 

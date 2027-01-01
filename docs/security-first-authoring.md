@@ -118,6 +118,10 @@ and Part C says so.
 patch and the kustomization), the namespace `p04-05-other`, the fake nodes and
 Pods that repeat the one Node and one Pod it shows, and the PodGroup `gang-c`:
 they are in `labs/04-05.sh`, and the chapter's lab section says so.
+20.08 shows the namespace, the server (ConfigMap and Deployment) and the five
+NetworkPolicies of its lab. PostgreSQL, the schema Job, the operator Pod, the
+UI, the Services, the program's own Deployments and the stranger Pod are in
+`labs/20-08.sh`, and the chapter says so where the lab starts.
 
 ## 3. Markers
 
