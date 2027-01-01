@@ -17,6 +17,7 @@ spec:
       labels: { app: product-smoke }
     spec:
       restartPolicy: Never
+      serviceAccountName: product
       {{- include "product.podSecurity" . | nindent 6 }}
       containers:
         - name: smoke

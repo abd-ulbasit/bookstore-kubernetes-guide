@@ -77,6 +77,39 @@ func TestImageListMatchesEveryRender(t *testing.T) {
 	}
 }
 
+// No Pod of any release runs as the namespace's default ServiceAccount. The
+// upgrade gate renders only when a release names the change it builds on.
+func TestEveryPodNamesItsServiceAccount(t *testing.T) {
+	gated := t.TempDir()
+	if err := os.CopyFS(gated, os.DirFS(dir("CHART_DIR", "../../chart"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(gated, "files"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gated, "files", "requires"), []byte("002\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHART_DIR", gated)
+	seen := map[string]bool{}
+	for _, size := range sizes {
+		for _, o := range render(t, size, "--set", "reports.enabled=true") {
+			if o.Pod == nil {
+				continue
+			}
+			seen[o.Name] = true
+			if n := o.Pod.ServiceAccountName; n == "" || n == "default" {
+				t.Errorf("size %s: %s %s runs as the default ServiceAccount", size, o.Kind, o.Name)
+			}
+		}
+	}
+	for _, name := range []string{"reports", "product-migrate", "product-upgrade-gate", "product-smoke"} {
+		if !seen[name] {
+			t.Errorf("%s was not rendered, so it was not checked", name)
+		}
+	}
+}
+
 // The stated minimum of a size is what preflight compares with the customer's
 // cluster, so it must be the sum the chart really asks for.
 func TestStatedMinimumMatchesRender(t *testing.T) {

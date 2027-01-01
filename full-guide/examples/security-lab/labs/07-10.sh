@@ -579,6 +579,19 @@ to 1.2-gated 1.2 | grep -E '^(STATUS|REVISION)'; to 1.2-gated 1.2 | grep -E '^(S
 CMD
   check "a fresh install of 1.2 can be upgraded" bash -c "helm history shop -n $NS -o json | jq -e '.[-1].revision == 2 and .[-1].status == \"deployed\"'"
 
+  echo '## step 10d, last: deliberate: uninstall 1.0, then install the gated 1.2 over the volume it leaves'
+  fresh_1_0
+  run <<'CMD'
+helm uninstall shop -n $NS --wait; kubectl -n $NS delete job --all >/dev/null; kubectl -n $NS get pvc -o name
+CMD
+  run <<'CMD'
+to 1.2-gated 1.2 2>&1 | grep -m1 -i 'error' | cut -c1-160; kubectl -n $NS logs job/product-migrate 2>/dev/null
+CMD
+  run <<'CMD'
+helm history shop -n $NS -o json | jq -r '.[] | "\(.revision) \(.chart) \(.status)"'; money
+CMD
+  check "the refused install changed no data" test "$(psql_shop 'SELECT sum(amount) IS NOT NULL FROM invoices')" = t
+
   echo '## step 10e: fix B: 1.2 carries every earlier change, in order'
   fresh_1_0
   run <<'CMD'

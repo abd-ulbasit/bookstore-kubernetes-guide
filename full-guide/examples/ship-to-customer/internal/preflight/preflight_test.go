@@ -229,6 +229,20 @@ func TestEachFailureIsSeen(t *testing.T) {
 		{name: "node too small", check: "room",
 			change: func(_ *fake.Clientset, in *Input) { in.Need.Memory = resource.MustParse("16Gi") }},
 		{name: "quota under the alias memory", check: "room", objs: []runtime.Object{quota}},
+		{name: "quota partly used", check: "room", objs: []runtime.Object{&corev1.ResourceQuota{
+			ObjectMeta: metav1.ObjectMeta{Name: "q", Namespace: "shop"}, Status: corev1.ResourceQuotaStatus{
+				Hard: corev1.ResourceList{"requests.memory": resource.MustParse("2Gi")},
+				Used: corev1.ResourceList{"requests.memory": resource.MustParse("1536Mi")}}}}},
+		{name: "the only node is unschedulable", check: "room",
+			change: func(c *fake.Clientset, _ *Input) {
+				n := node("4", "8Gi")
+				n.Spec.Unschedulable = true
+				c.PrependReactor("list", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, &corev1.NodeList{Items: []corev1.Node{*n}}, nil
+				})
+			}},
+		{name: "no create on secrets", check: "rights",
+			allow: func(verb, res string) bool { return res != "secrets" || verb != "create" }},
 		{name: "no replicasets", check: "rights",
 			allow: func(_, res string) bool { return res != "replicasets" }},
 		{name: "no watch on jobs", check: "rights",

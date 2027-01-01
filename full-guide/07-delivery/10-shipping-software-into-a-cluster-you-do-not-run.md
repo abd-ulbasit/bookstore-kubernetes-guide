@@ -24,8 +24,8 @@ the other. Run it only against machines and clusters you own.
 
 **You'll know after this:**
 
-- build one file that installs a release with no internet, and prove the
-  image list in it is complete
+- build one file that carries a release to a site with no internet, and
+  prove the image list in it is complete
 - check a customer's cluster before the install and report every problem at
   once
 - split what needs a cluster administrator from what an installer may do
@@ -174,7 +174,7 @@ you keep. Functions such as `verify_on_node`, `helm_install`, `preflight_run`,
 
 The output blocks come from the [recorded transcript][transcript] of one
 [run][run] on a GitHub-hosted runner with 4 vCPU and about 16 GiB of memory.
-The job took 16 minutes 53 seconds. The lab made its own clusters, so the
+The job took 18 minutes 2 seconds. The lab made its own clusters, so the
 transcript's header line about the workflow's cluster ("0 nodes", no version)
 is blank: the versions above are the ones the script pins. A line `# ...`
 marks lines left out. The lab cuts long lines, so some end in the middle of a
@@ -184,21 +184,21 @@ The memory the containers used, first with the customer's cluster up:
 
 <!-- gate: output -->
 ```text
-p07-10-vendor-registry 15.38MiB / 15.61GiB
-p07-10-registry 27.04MiB / 15.61GiB
-p07-10-customer-control-plane 935.8MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=731
-full avg10=0.00 avg60=0.00 avg300=0.00 total=29
+p07-10-vendor-registry 15.06MiB / 15.61GiB
+p07-10-registry 27.82MiB / 15.61GiB
+p07-10-customer-control-plane 935MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=62
+full avg10=0.00 avg60=0.00 avg300=0.00 total=59
 ```
 
 and later with the vendor's rehearsal cluster up:
 
 <!-- gate: output -->
 ```text
-p07-10-vendor-control-plane 671.9MiB / 15.61GiB
-p07-10-vendor-registry 15.38MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=738
-full avg10=0.00 avg60=0.00 avg300=0.00 total=36
+p07-10-vendor-control-plane 693.4MiB / 15.61GiB
+p07-10-vendor-registry 15.16MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=84
+full avg10=0.00 avg60=0.00 avg300=0.00 total=80
 ```
 
 The two clusters were never up together. The first three numbers of each line
@@ -247,9 +247,9 @@ gofmt, vet and staticcheck: clean
 $ (cd "$SHIP" && go test -race -count=1 ./... 2>&1) | tee "$work/test.log"
 ?       bookstore.example/ship-to-customer/cmd/collect  [no test files]
 ?       bookstore.example/ship-to-customer/cmd/preflight    [no test files]
-ok      bookstore.example/ship-to-customer/internal/collect 1.967s
-ok      bookstore.example/ship-to-customer/internal/preflight   2.128s
-ok      bookstore.example/ship-to-customer/internal/release 2.561s
+ok      bookstore.example/ship-to-customer/internal/collect 1.728s
+ok      bookstore.example/ship-to-customer/internal/preflight   1.691s
+ok      bookstore.example/ship-to-customer/internal/release 2.219s
 # ...
 check: every test passes with the race detector: ok
 ```
@@ -260,12 +260,12 @@ program reads:
 <!-- gate: output -->
 ```text
 $ (cd "$SHIP" && go test -count=1 -v -run 'Minimum|Setting' ./internal/release/ | grep -E 'size |reads ')
-    release_test.go:89: size small  renders to cpu=800m memory=1408Mi
-    release_test.go:89: size medium renders to cpu=2275m memory=2784Mi
-    release_test.go:89: size large  renders to cpu=7650m memory=7744Mi
-    release_test.go:115: catalog         reads DB_DSN LOG_LEVEL PORT REDIS_ADDR
-    release_test.go:115: orders          reads AMQP_URL DB_DSN LOG_LEVEL PORT
-    release_test.go:115: payments-worker reads AMQP_URL LOG_LEVEL PORT
+    release_test.go:122: size small  renders to cpu=800m memory=1408Mi
+    release_test.go:122: size medium renders to cpu=2275m memory=2784Mi
+    release_test.go:122: size large  renders to cpu=7650m memory=7744Mi
+    release_test.go:148: catalog         reads DB_DSN LOG_LEVEL PORT REDIS_ADDR
+    release_test.go:148: orders          reads AMQP_URL DB_DSN LOG_LEVEL PORT
+    release_test.go:148: payments-worker reads AMQP_URL LOG_LEVEL PORT
 ```
 
 A size is a values file that states its own minimum:
@@ -297,10 +297,10 @@ test hook uses, is missing on purpose:
 <!-- gate: output -->
 ```text
 $ (cd "$SHIP" && IMAGES_FILE="$work/hand-images.txt" go test -count=1 -run ImageList ./internal/release/) | tee "$work/hand.log"
---- FAIL: TestImageListMatchesEveryRender (0.41s)
+--- FAIL: TestImageListMatchesEveryRender (0.27s)
     release_test.go:70: the chart renders busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028 and the list does not have it
 FAIL
-FAIL    bookstore.example/ship-to-customer/internal/release 0.412s
+FAIL    bookstore.example/ship-to-customer/internal/release 0.279s
 FAIL
 
 check: the hand-written list fails the release: ok
@@ -320,10 +320,10 @@ the fix removed:
 
 <!-- gate: output -->
 ```text
---- FAIL: TestChartSetsEverySettingTheProgramReads (0.08s)
-    release_test.go:112: orders reads LOG_LEVEL and the chart does not set it
+--- FAIL: TestChartSetsEverySettingTheProgramReads (0.05s)
+    release_test.go:145: orders reads LOG_LEVEL and the chart does not set it
 FAIL
-FAIL    bookstore.example/ship-to-customer/internal/release 0.081s
+FAIL    bookstore.example/ship-to-customer/internal/release 0.055s
 FAIL
 
 check: the missing setting fails the release: ok
@@ -344,9 +344,9 @@ after it starts. Before:
 <!-- gate: output -->
 ```text
 default via x.x.x.x dev eth0 
-x.x.x.x dev vethcd9d280e scope host 
-x.x.x.x dev vethafaf32ca scope host 
-x.x.x.x dev veth4c95ea00 scope host 
+x.x.x.x dev vethf9804c8c scope host
+x.x.x.x dev vethb713ec5d scope host
+x.x.x.x dev veth5793b5c7 scope host
 x.x.x.x/16 dev eth0 proto kernel scope link src x.x.x.x 
 ```
 
@@ -378,7 +378,7 @@ customer's operator has too:
 ```text
 $ kubectl get nodes
 NAME                            STATUS   ROLES           AGE   VERSION
-p07-10-customer-control-plane   Ready    control-plane   26s   v1.37.0
+p07-10-customer-control-plane   Ready    control-plane   25s   v1.37.0
 
 check: the API server is still reachable: ok
 ```
@@ -443,12 +443,20 @@ check: the bundle verifies on a node with no route out: ok
 
 The lab runs the check on the node that has no route out, so it cannot have
 reached for anything. The flags it uses to sign and verify without the log
-(`--tlog-upload=false`, `--insecure-ignore-tlog=true`) are reported as
+(`--use-signing-config=false`, `--tlog-upload=false`,
+`--insecure-ignore-tlog=true`) are reported as
 deprecated by cosign 3.1.7. The replacements it names are `--rekor-threshold=0`
 for the verify flag, and for the sign flag a `--signing-config` file that lists
 no log service. If you do publish to a log, ship its trusted root to the
 customer and verify with `--trusted-root`. Check
 [the current verification docs][cosign] before you copy any of this.
+
+The bundle is not enough by itself. `verify.sh` and `cosign` go with the public
+key by the separate route, because a verifier inside the bundle proves nothing.
+The customer also needs `load.sh`, `oras`, `helm`, `preflight` and `collect`.
+Put those in the bundle, under `SHA256SUMS`, or list them as prerequisites. The
+lab copies `verify.sh` and `cosign` to the node and runs the rest from the
+host, so a customer with only the bundle was not run.
 
 ### Step 4b to 4d: a changed bundle
 
@@ -496,14 +504,14 @@ registry and writes a values file that points each chart key at it, by digest:
 
 <!-- gate: output -->
 ```text
-catalog sha256:5086bd1559fa...
-storefront sha256:9ef7f7c9c8bd...
-orders sha256:a3c8af9cf207...
-payments-worker sha256:362e3787c79a...
+catalog sha256:2b2fc126fe57...
+storefront sha256:d70e9454a8e9...
+orders sha256:22a3f4692c00...
+payments-worker sha256:91735c823d0d...
 postgres sha256:b95b87e93ceb...
 redis sha256:a7aad8255419...
 rabbitmq sha256:9cfb7e92ae7d...
-  catalog: { image: { repository: p07-10-registry:5000/bookstore/catalog, digest: "sha256:5086bd1559fa6d9716f0
+  catalog: { image: { repository: p07-10-registry:5000/bookstore/catalog, digest: "sha256:2b2fc126fe576ca1bb16
   redis: { image: { repository: p07-10-registry:5000/bookstore/redis, digest: "sha256:a7aad82554197a54c653388b
 ```
 
@@ -751,7 +759,7 @@ Asked for the `large` size, the same cluster is too small:
 
 <!-- gate: output -->
 ```text
-FAIL room          need cpu=7650m memory=7744Mi; schedulable nodes allocate cpu=4 memory=16365588Ki
+FAIL room          need cpu=7650m memory=7744Mi; schedulable nodes allocate cpu=4 memory=16366600Ki
      to do:        raise the quota or add nodes, or choose a smaller size
 ```
 
@@ -761,7 +769,9 @@ more right than an installer should have. It adds the nodes together, so it
 does not notice a Pod that is too large for every single node. `registry` asks
 from the operator's machine, so it does not prove that a node can reach the
 registry. It sends no login, and says so when a registry asks for one. A pass
-means "nothing found", not "this will work".
+means "nothing found", not "this will work". `room` is written for a first
+install. On a cluster that already runs the product, the quota's used figure
+includes the product, so the check can fail an upgrade that would fit.
 
 ### Step 7: the install that hangs
 
@@ -777,9 +787,9 @@ Error: failed post-install: 1 error occurred:
 
 
 
-real    2m15.793s
-user    0m0.893s
-sys 0m0.143s
+real    2m20.261s
+user    0m0.555s
+sys 0m0.128s
 ```
 
 Preflight passed this bundle. It checked that the seven digests it was told
@@ -788,7 +798,7 @@ two minutes later, in a hook:
 
 <!-- gate: output -->
 ```text
-product-smoke-6l8m2: Failed to pull image "busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028": failed to pull and unpack image "docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b
+product-smoke-dpsd8: Failed to pull image "busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028": failed to pull and unpack image "docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b
 NAME            STATUS   COMPLETIONS   DURATION   AGE
 product-smoke   Failed   0/1           101s       101s
 shop failed
@@ -822,9 +832,9 @@ NAMESPACE: p07-10-shop
 STATUS: deployed
 REVISION: 1
 
-real    0m35.041s
-user    0m0.937s
-sys 0m0.153s
+real    0m38.772s
+user    0m0.579s
+sys 0m0.136s
 ```
 
 Every Pod runs from the customer's registry, by digest:
@@ -832,14 +842,14 @@ Every Pod runs from the customer's registry, by digest:
 <!-- gate: output -->
 ```text
 NAME                               PHASE     IMAGE
-catalog-79cc8689bf-7jmff           Running   p07-10-registry:5000/bookstore/catalog@sha256:5086bd1559fa...
-orders-6787df77df-n5qsw            Running   p07-10-registry:5000/bookstore/orders@sha256:a3c8af9cf207...
-payments-worker-69d7c6c866-nx7t5   Running   p07-10-registry:5000/bookstore/payments-worker@sha256:362e3787c79a...
+catalog-6ddbc867cc-2knch           Running   p07-10-registry:5000/bookstore/catalog@sha256:2b2fc126fe57...
+orders-c9b9956bd-8lmgs             Running   p07-10-registry:5000/bookstore/orders@sha256:22a3f4692c00...
+payments-worker-68c475f475-zxl6z   Running   p07-10-registry:5000/bookstore/payments-worker@sha256:91735c823d0d...
 postgres-0                         Running   p07-10-registry:5000/bookstore/postgres@sha256:b95b87e93ceb...
-rabbitmq-7f5d5f96-hk6mv            Running   p07-10-registry:5000/bookstore/rabbitmq@sha256:9cfb7e92ae7d...
-redis-746489644-drk2l              Running   p07-10-registry:5000/bookstore/redis@sha256:a7aad8255419...
-reports-7b8d88bf87-q57fp           Running   p07-10-registry:5000/bookstore/postgres@sha256:b95b87e93ceb...
-storefront-5884c87687-p9jjf        Running   p07-10-registry:5000/bookstore/storefront@sha256:9ef7f7c9c8bd...
+rabbitmq-7f5d5f96-7mms9            Running   p07-10-registry:5000/bookstore/rabbitmq@sha256:9cfb7e92ae7d...
+redis-746489644-6dpjt              Running   p07-10-registry:5000/bookstore/redis@sha256:a7aad8255419...
+reports-65c9b9b895-ls9lm           Running   p07-10-registry:5000/bookstore/postgres@sha256:b95b87e93ceb...
+storefront-8697547dbc-rpr6n        Running   p07-10-registry:5000/bookstore/storefront@sha256:d70e9454a8e9...
 
 check: the release is deployed: ok
 check: every image comes from the customer's registry: ok
@@ -866,7 +876,7 @@ in base64:
 <!-- gate: output -->
 ```text
 ./describe.txt:2
-./logs/reports-7b8d88bf87-q57fp.log:1
+./logs/reports-65c9b9b895-ls9lm.log:1
 ./objects.yaml:2
 in base64: 1
 ```
@@ -875,7 +885,7 @@ A search that also decodes base64 and gzip finds more:
 
 <!-- gate: output -->
 ```text
-  1 in dump/logs/reports-7b8d88bf87-q57fp.log
+  1 in dump/logs/reports-65c9b9b895-ls9lm.log
   2 in dump/describe.txt
   2 in dump/objects.yaml
   4 in dump/secrets.yaml
@@ -909,7 +919,7 @@ A team that tests its bundle with `grep` passes this and ships the password.
 [`collect`][collect] inverts the rule. Nothing is collected by default, so a
 new kind of object in the product is not sent until someone adds it. It writes
 versions, nodes, StorageClasses, events, Pod states, quotas, claims,
-NetworkPolicies, logs and the workload specs, and then:
+NetworkPolicies, logs and the workload specs (CronJobs included), and then:
 
 - **drops values**: Secrets and ConfigMaps appear by name and key only, Helm
   releases by name, revision and status, and workload specs lose commands,
@@ -929,7 +939,7 @@ The same search over its output:
 
 <!-- gate: output -->
 ```text
-wrote 21 files, 13202 bytes compressed
+wrote 21 files, 13366 bytes compressed
 marker found 0 times
 
 check: no marker in support.tar.gz: ok
@@ -949,23 +959,23 @@ miss things: open the logs.
 | version.txt | 8 | 0 |
 | nodes.txt | 151 | 0 |
 | storageclasses.txt | 56 | 0 |
-| events.txt | 20605 | 0 |
+| events.txt | 21566 | 0 |
 | secrets.txt | 129 | 0 |
 | helm-releases.txt | 40 | 0 |
 | configmaps.txt | 169 | 0 |
 | quotas.txt | 0 | 0 |
 | volumeclaims.txt | 28 | 0 |
-| workloads.yaml | 15825 | 0 |
+| workloads.yaml | 16866 | 0 |
 | networkpolicies.yaml | 4149 | 0 |
-| pods.txt | 634 | 0 |
-| logs/catalog-79cc8689bf-7jmff_catalog.log | 1103 | 0 |
-| logs/orders-6787df77df-n5qsw_orders.log | 964 | 0 |
-| logs/payments-worker-69d7c6c866-nx7t5_payments-worker.log | 386 | 0 |
-| logs/postgres-0_postgres.log | 3446 | 0 |
-| logs/rabbitmq-7f5d5f96-hk6mv_rabbitmq.log | 21804 | 0 |
-| logs/redis-746489644-drk2l_redis.log | 488 | 0 |
-| logs/reports-7b8d88bf87-q57fp_reports.log | 501 | 1 |
-| logs/storefront-5884c87687-p9jjf_storefront.log | 675 | 0 |
+| pods.txt | 633 | 0 |
+| logs/catalog-6ddbc867cc-2knch_catalog.log | 1103 | 0 |
+| logs/orders-c9b9956bd-8lmgs_orders.log | 965 | 0 |
+| logs/payments-worker-68c475f475-zxl6z_payments-worker.log | 386 | 0 |
+| logs/postgres-0_postgres.log | 3615 | 0 |
+| logs/rabbitmq-7f5d5f96-7mms9_rabbitmq.log | 21803 | 0 |
+| logs/redis-746489644-6dpjt_redis.log | 488 | 0 |
+| logs/reports-65c9b9b895-ls9lm_reports.log | 502 | 1 |
+| logs/storefront-8697547dbc-rpr6n_storefront.log | 675 | 0 |
 ```
 
 The one redaction is the `reports` log line. Here it is, with the entry for
@@ -1003,7 +1013,7 @@ searches it for the marker, and you may use nothing but the bundle.
 <!-- gate: output -->
 ```text
 resourcequota/team-budget created
-pod "orders-6787df77df-n5qsw" deleted from p07-10-shop namespace
+pod "orders-c9b9956bd-8lmgs" deleted from p07-10-shop namespace
 # ...
 check: no marker in break1.tar.gz: ok
 ```
@@ -1016,7 +1026,7 @@ for the ReplicaSet:
 <!-- gate: output -->
 ```text
 orders pods listed: 0
-Warning FailedCreate ReplicaSet/orders-6787df77df x1: Error creating: pods "orders-6787df77df-2x4r5" is forbidden: exceeded quota: team-budget, requested: requests.memory=64Mi, used: requests.memory=800Mi, limited: requests.memory=600Mi
+Warning FailedCreate ReplicaSet/orders-c9b9956bd x1: Error creating: pods "orders-c9b9956bd-2vgmw" is forbidden: exceeded quota: team-budget, requested: requests.memory=64Mi, used: requests.memory=800Mi, limited: requests.memory=600Mi
 team-budget requests.memory used=736Mi hard=600Mi
 
 check: the bundle names the quota: ok
@@ -1041,7 +1051,7 @@ wrong and what the customer should do, from the files named.
 ```text
 check: no marker in break2.tar.gz: ok
 # ...
-reports-7b8d88bf87-q57fp phase=Running Ready=False(ContainersNotReady: containers with unready status: [reports]) ContainersReady=False(ContainersNotReady: containers with unready status: [reports])
+reports-65c9b9b895-ls9lm phase=Running Ready=False(ContainersNotReady: containers with unready status: [reports]) ContainersReady=False(ContainersNotReady: containers with unready status: [reports])
   reports ready=false restarts=0 running
 psql: error: connection to server at "postgres.p07-10-shop.svc.cluster.local" (x.x.x.x), port 5432 failed: FATAL:  password authentication failed for user "bookstore"
 reports: query failed
@@ -1067,8 +1077,8 @@ bundle showed all of this and not the password.
 check: no marker in break3.tar.gz: ok
 # ...
   orders ready=false restarts=0 waiting=ErrImagePull rpc error: code = NotFound desc = failed to pull and unpack image "p07-10-registry:5000/bookstore/orders@sha256:0000000000000000000000000000000000000000000000000000000000000000"
-Normal BackOff Pod/orders-785578f94-tqzz7 x2: Back-off pulling image "p07-10-registry:5000/bookstore/orders@sha256:0000000000000000000000000000000000000000000000000000000000000000"
-Warning Failed Pod/orders-785578f94-tqzz7 x2: Error: ErrImagePull
+Normal BackOff Pod/orders-6d754445bb-xpnwt x2: Back-off pulling image "p07-10-registry:5000/bookstore/orders@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+Warning Failed Pod/orders-6d754445bb-xpnwt x2: Error: ErrImagePull
 
 check: the bundle shows the image the registry does not have: ok
 ```
@@ -1210,6 +1220,34 @@ schema changes: 001-invoices 003-drop-amount
 check: a fresh install of 1.2 can be upgraded: ok
 ```
 
+The gate runs on upgrade only. A customer who uninstalls keeps the volume
+claim, and an install over it skips the hook. So the migration Job makes the
+same test before it applies anything, when `schema_migrations` holds rows but
+neither `002` nor `003`. A 1.0 database, uninstalled, then installed with the
+gated 1.2 package:
+
+<!-- gate: output -->
+```text
+Error: failed post-install: 1 error occurred:
+NOTICE:  relation "schema_migrations" already exists, skipping
+install refused: this database has no schema change 002.
+Upgrade to release 1.1.0 first, then to 1.2.0. No schema change was applied.
+```
+
+<!-- gate: output -->
+```text
+1 bookstore-product-1.2.0 failed
+columns: id, customer, amount
+rows=1000 sum(amount)=48015.00
+schema changes: 001-invoices
+```
+
+A post-install hook runs after the new Pods are applied, so this refusal
+protects the data, not the running version. Going on to 1.1 from that failed
+release was not run. The test also refuses the retry of a fresh 1.2 install that stopped between
+`001` and `003`. That database holds no customer rows, so delete the claim and
+install again.
+
 **10e, fix B: every release carries all earlier changes in order.** The 1.2
 package holds the files of 1.0, 1.1 and 1.2, and the hook applies whichever are
 missing:
@@ -1350,10 +1388,9 @@ go test ./internal/release/
 cosign sign-blob --key <KEY> --signing-config <NO-LOG.json> \
   --bundle SHA256SUMS.sigstore.json SHA256SUMS
 
-# Customer: check before use, with a key received separately
-cosign verify-blob --key <VENDOR.PUB> --bundle SHA256SUMS.sigstore.json \
-  --rekor-threshold=0 SHA256SUMS
-sha256sum -c SHA256SUMS
+# Customer: check before use, with verify.sh and a key received separately.
+# It checks the signature, every checksum, unlisted files and image blobs.
+bash verify.sh <BUNDLE_DIR> <VENDOR.PUB>
 
 # Installer, with the namespaced kubeconfig
 preflight -kubeconfig <K> -namespace <NS> -manifest rendered.yaml \
@@ -1449,8 +1486,9 @@ Release checklist:
 
 Preflight passed the bundle that then hung in step 7, because it asked only
 whether the listed images were in the registry. Add a check named `images` that
-fails when the release renders an image that is not one of the bundle's images
-in the customer's registry. Acceptance checks, in
+fails when the release renders an image whose repository and digest are not one
+of the bundle's. The registry host is not compared, because preflight is given
+the address as seen from the operator's machine. Acceptance checks, in
 [`rebuild_test.go`][rbtest]:
 
 - an image of the bundle, by digest, passes;
@@ -1494,7 +1532,7 @@ so there is no output block for it.
 [pyd]: https://pydantic.dev/articles/some-customers-cant-use-your-cloud
 [src]: ../examples/ship-to-customer/README.md
 [transcript]: ../examples/security-lab/evidence/07-10.txt
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53201552040
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53216304877
 [admin]: ../examples/ship-to-customer/admin/cluster-admin.yaml
 [simple]: ../examples/ship-to-customer/simple-collect.sh
 [collect]: ../examples/ship-to-customer/internal/collect/collect.go
