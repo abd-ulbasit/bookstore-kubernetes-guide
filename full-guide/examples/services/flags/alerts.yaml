@@ -1,0 +1,13 @@
+groups:
+  - name: feature-flags
+    rules:
+      # A flag that cannot be read gives the code's default without failing any
+      # request, so nothing else will say so. A wrong type, a missing variant, a
+      # deleted flag and a provider with no flags all end in reason ERROR.
+      - alert: FlagEvaluationErrors
+        expr: sum by (flag, error_code) (rate(feature_flag_evaluations_total{reason="ERROR"}[5m])) > 0
+        for: 2m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.flag }} is answering with the code default ({{ $labels.error_code }})"

@@ -1,0 +1,35 @@
+# Runs the measuring client (kubectl exec deploy/driver -- flags probe ...).
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: driver, namespace: p15-08-flags }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app.kubernetes.io/name: driver } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: driver, role: driver }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: app
+          image: p15-08/flags:v1 # built by the lab and loaded into kind
+          imagePullPolicy: Never
+          args: ["probe", "idle"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}

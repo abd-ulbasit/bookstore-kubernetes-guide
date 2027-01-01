@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: flag-editor, namespace: p15-08-flags }
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: flag-editor, namespace: p15-08-flags }
+rules:
+  # One ConfigMap by name. No create, no list, no other object.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["flags"]
+    verbs: ["get", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: flag-editor, namespace: p15-08-flags }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: flag-editor }
+subjects: [{ kind: ServiceAccount, name: flag-editor, namespace: p15-08-flags }]
