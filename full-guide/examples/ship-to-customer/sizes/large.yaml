@@ -1,0 +1,9 @@
+size:
+  name: large
+  minimum: { cpu: "7650m", memory: "7744Mi" }
+bookstore:
+  catalog: { replicaCount: 4, resources: { requests: { cpu: 500m, memory: 256Mi }, limits: { cpu: "1", memory: 512Mi } } }
+  storefront: { replicaCount: 3 }
+  orders: { replicaCount: 4, resources: { requests: { cpu: 500m, memory: 256Mi }, limits: { cpu: "1", memory: 512Mi } } }
+  paymentsWorker: { replicaCount: 3 }
+  postgres: { resources: { requests: { cpu: "2", memory: 4Gi }, limits: { cpu: "4", memory: 4Gi } } }

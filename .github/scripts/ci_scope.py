@@ -43,7 +43,7 @@ TERRAFORM_NOT_IN_CI = ("full-guide/examples/bookstore/policy/terraform",)
 EXAMPLE_DIRS = ("aks", "bookstore", "bookstore-platform", "checkpoint-calc", "controller-engineering",
                 "etcd-operator", "external-controller", "gke", "inference-fleet", "infra-repo", "labs",
                 "llm-gateway", "ml-submit", "model-release", "node-repair", "ops-scripts", "partition-lab",
-                "scheduler-plugin", "security-lab", "services", "serving-calc")
+                "scheduler-plugin", "security-lab", "services", "serving-calc", "ship-to-customer")
 
 
 def read_labs() -> dict[str, dict]:
@@ -190,7 +190,7 @@ ALWAYS = (
     ("bookstore-pipeline-check", "scope"),
     ("docs", "build"),
     ("example-trees-check", "scope"), ("example-trees-check", "hygiene"),  # link and host-path checks
-    ("example-trees-check", "event-compatibility"),
+    ("example-trees-check", "event-compatibility"), ("example-trees-check", "release-checks"),
     ("lab-commands", "scope"),
     ("link-check", "lychee"),
     ("secret-scan", "gitleaks"),

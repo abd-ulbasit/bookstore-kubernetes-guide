@@ -1,0 +1,86 @@
+# What needs a cluster administrator. The customer reads it, applies it once,
+# and the installer never gets more than the Role below.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p07-10-shop
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata: { name: bookstore-data }
+value: 1000000
+description: Bookstore stateful data tier
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata: { name: bookstore-critical }
+value: 100000
+description: Bookstore user-facing services
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata: { name: bookstore-batch }
+value: 1000
+preemptionPolicy: Never
+description: Bookstore deferrable batch
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: installer, namespace: p07-10-shop }
+automountServiceAccountToken: false
+---
+# Whoever may create a Deployment here may already run a Pod that reads this
+# namespace's Secrets, so create on pods adds no power. It is for the dry run.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: installer, namespace: p07-10-shop }
+rules:
+  - apiGroups: [""]
+    resources: [configmaps, secrets, services, serviceaccounts]
+    verbs: [create, get, list, watch, patch, update, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create, get, list, watch]
+  - apiGroups: [""]
+    resources: [pods/log, events, persistentvolumeclaims, resourcequotas]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [create, get, list, watch, patch, update, delete]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [create, get, list, watch, patch, update, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [create, get, list, watch, patch, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: installer, namespace: p07-10-shop }
+subjects: [{ kind: ServiceAccount, name: installer, namespace: p07-10-shop }]
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: installer }
+---
+# Read-only, cluster-wide, for preflight and the support bundle. No Pods, no
+# Secrets, nothing of other namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: p07-10-installer-read }
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: p07-10-installer-read }
+subjects: [{ kind: ServiceAccount, name: installer, namespace: p07-10-shop }]
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: p07-10-installer-read }

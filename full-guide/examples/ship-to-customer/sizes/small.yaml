@@ -1,0 +1,10 @@
+# One replica of each part. The minimum is what the chart asks the scheduler
+# for, one extra Pod per Deployment for a rolling update, and the largest Job.
+size:
+  name: small
+  minimum: { cpu: "800m", memory: "1408Mi" }
+bookstore:
+  catalog: { replicaCount: 1 }
+  storefront: { replicaCount: 1 }
+  orders: { replicaCount: 1 }
+  paymentsWorker: { replicaCount: 1 }
