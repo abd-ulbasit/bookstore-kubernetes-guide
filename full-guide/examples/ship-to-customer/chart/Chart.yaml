@@ -1,0 +1,14 @@
+# The product: the Bookstore chart, unchanged, as a dependency, plus the three
+# things a release adds. release.sh sets the version and copies the release's
+# migrations into files/migrations before it packages.
+apiVersion: v2
+name: bookstore-product
+description: Bookstore as a product installed into a customer's cluster
+type: application
+version: 1.0.0
+appVersion: "1.0"
+kubeVersion: ">=1.35.0-0 <1.38.0-0"
+dependencies:
+  - name: bookstore
+    version: "0.1.1"
+    repository: file://../../bookstore/helm/bookstore

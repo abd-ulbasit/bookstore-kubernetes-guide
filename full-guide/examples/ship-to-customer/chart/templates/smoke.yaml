@@ -1,0 +1,53 @@
+{{- if .Values.smoke.enabled }}
+# Asks the catalog for its health once, after the release is up.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: product-smoke
+  namespace: {{ .Values.bookstore.namespace.name }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 100
+  template:
+    metadata:
+      labels: { app: product-smoke }
+    spec:
+      restartPolicy: Never
+      {{- include "product.podSecurity" . | nindent 6 }}
+      containers:
+        - name: smoke
+          image: {{ include "product.image" .Values.smoke.image | quote }}
+          command: ["wget", "-q", "-T", "5", "-O", "/dev/null", "http://catalog/healthz"]
+          {{- include "product.containerSecurity" . | nindent 10 }}
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 16Mi }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: product-smoke-egress
+  namespace: {{ .Values.bookstore.namespace.name }}
+spec:
+  podSelector: { matchLabels: { app: product-smoke } }
+  policyTypes: ["Egress"]
+  egress:
+    - to: [{ podSelector: { matchLabels: { app: catalog } } }]
+      ports: [{ protocol: TCP, port: 8080 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: product-smoke-ingress
+  namespace: {{ .Values.bookstore.namespace.name }}
+spec:
+  podSelector: { matchLabels: { app: catalog } }
+  policyTypes: ["Ingress"]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app: product-smoke } } }]
+      ports: [{ protocol: TCP, port: 8080 }]
+{{- end }}

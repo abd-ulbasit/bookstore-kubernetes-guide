@@ -67,6 +67,9 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.dbCredentials.secretName }}
                   key: AMQP_URL
+            {{- with $o.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           startupProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 5

@@ -193,6 +193,23 @@ jobs:
       - run: go test -race ./...
         working-directory: full-guide/examples/services/consumer
 
+  # Chapter 07.10: the release checks of the product shipped to customers. The
+  # image list, the sizes' stated minimums and the settings the program reads
+  # are compared with what the chart renders.
+  release-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: '1.26.12', cache: false }
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: 'v3.22.1'
+      - run: helm dependency build chart && go test -race ./...
+        working-directory: full-guide/examples/ship-to-customer
+
   # Two checks that only read files, one job. Both run even when one fails.
   hygiene:
     name: link-check + host-path-scan

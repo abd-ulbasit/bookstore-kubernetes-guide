@@ -1,0 +1,98 @@
+{{- if .Values.migrate.enabled }}
+{{- $requires := .Files.Get "files/requires" | trim }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: product-migrations
+  namespace: {{ .Values.bookstore.namespace.name }}
+data:
+{{ (.Files.Glob "files/migrations/*.sql").AsConfig | indent 2 }}
+---
+# Applies each file that schema_migrations does not have yet, in name order,
+# each in one transaction with its own record, so a failure leaves no half step.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: product-migrate
+  namespace: {{ .Values.bookstore.namespace.name }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "6"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 180
+  template:
+    metadata:
+      labels: { app: db-migrate }   # the base chart's NetworkPolicy label
+    spec:
+      restartPolicy: Never
+      {{- include "product.podSecurity" . | nindent 6 }}
+      containers:
+        - name: migrate
+          image: {{ include "product.image" .Values.migrate.image | quote }}
+          env: {{- include "product.pgEnv" . | nindent 12 }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              until pg_isready -q; do sleep 2; done
+              psql -v ON_ERROR_STOP=1 -q -c 'CREATE TABLE IF NOT EXISTS schema_migrations (id text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())'
+              for f in /migrations/*.sql; do
+                id=$(basename "$f" .sql)
+                if [ "$(psql -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE id='$id'")" = 1 ]; then
+                  echo "skip $id (already applied)"; continue
+                fi
+                psql -v ON_ERROR_STOP=1 -q --single-transaction -f "$f" -c "INSERT INTO schema_migrations (id) VALUES ('$id')"
+                echo "applied $id"
+              done
+          {{- include "product.containerSecurity" . | nindent 10 }}
+            - { name: migrations, mountPath: /migrations, readOnly: true }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 16Mi }
+        - name: migrations
+          configMap: { name: product-migrations }
+{{- if $requires }}
+---
+# The release does not carry the change it builds on, so it refuses to run on a
+# database that lacks it. A pre-upgrade hook runs before Helm changes anything.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: product-upgrade-gate
+  namespace: {{ .Values.bookstore.namespace.name }}
+  annotations:
+    "helm.sh/hook": pre-upgrade
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels: { app: db-migrate }
+    spec:
+      restartPolicy: Never
+      {{- include "product.podSecurity" . | nindent 6 }}
+      containers:
+        - name: gate
+          image: {{ include "product.image" .Values.migrate.image | quote }}
+          env: {{- include "product.pgEnv" . | nindent 12 }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              until pg_isready -q; do sleep 2; done
+              have=$(psql -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE id LIKE '{{ $requires }}-%'")
+              if [ "$have" != 1 ]; then
+                echo "upgrade refused: this database has no schema change {{ $requires }}."
+                echo "Upgrade to release {{ .Files.Get "files/stop-at" | trim }} first, then to {{ .Chart.Version }}. Nothing was changed."
+                exit 1
+              fi
+              echo "schema change {{ $requires }} is present"
+          {{- include "product.containerSecurity" . | nindent 10 }}
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 16Mi }
+{{- end }}
+{{- end }}

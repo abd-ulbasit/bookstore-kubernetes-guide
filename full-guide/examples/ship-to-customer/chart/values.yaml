@@ -1,0 +1,45 @@
+# What the product changes in the base chart. The customer's install adds the
+# namespace, the size file, the image locations and the database password.
+bookstore:
+  namespace:
+    create: false          # an administrator creates it (admin/)
+    name: p07-10-shop
+    resourceQuota: { enabled: false }   # quotas belong to the customer
+    limitRange: { enabled: false }
+  priorityClasses: { create: false }    # cluster-scoped: administrator
+  rbac: { create: false }   # no workload calls the API; no Role to grant
+  ingress: { enabled: false }
+  hpa: { enabled: false }   # the size fixes the replica count
+  pdb: { enabled: false }
+  database:
+    host: postgres.p07-10-shop.svc.cluster.local
+  catalogConfig:
+    data:
+      REDIS_ADDR: redis.p07-10-shop.svc.cluster.local:6379
+  dbCredentials:
+    # No usable default: postgres does not start until the customer gives one.
+    POSTGRES_PASSWORD: ""
+  catalog: { image: { tag: "1.0" } }
+  storefront: { image: { tag: "1.0" } }
+  orders:
+    image: { tag: "1.0" }
+    # The orders program reads LOG_LEVEL and the base chart never set it; the
+    # settings check found that (internal/release).
+    extraEnv: [{ name: LOG_LEVEL, value: info }]
+  paymentsWorker: { image: { tag: "1.0" } }
+
+# The schema changes of this release, applied by a hook after the base chart's
+# own migration Job.
+migrate:
+  enabled: true
+  image: { repository: postgres, digest: "sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c" }
+
+# A check after install, in a hook. It is the only user of busybox.
+smoke:
+  enabled: true
+  image: { repository: busybox, digest: "sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028" }
+
+# Optional part, off by default: a worker that counts invoices.
+reports:
+  enabled: false
+  image: { repository: postgres, digest: "sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c" }

@@ -1,0 +1,11 @@
+# NAME  SOURCE  CHART-KEYS
+# Every image a supported render can pull. CI compares this list with the
+# renders (internal/release): a line too few or too many fails the release.
+catalog         bookstore/catalog:1.0          bookstore.catalog
+storefront      bookstore/storefront:1.0       bookstore.storefront
+orders          bookstore/orders:1.0           bookstore.orders
+payments-worker bookstore/payments-worker:1.0  bookstore.paymentsWorker
+postgres        docker.io/library/postgres@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c  bookstore.postgres,bookstore.migrationJob,bookstore.cleanupCronJob,migrate,reports
+redis           docker.io/library/redis@sha256:b6b6e3dc0c0952737748e55d5d885272840c7e42ba41ab1d5489f693419882f5     bookstore.redis
+rabbitmq        docker.io/library/rabbitmq@sha256:e582c0bc7766f3342496d8485efb5a1df782b5ce3886ad017e2eaae442311f69  bookstore.rabbitmq
+busybox         docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028   smoke

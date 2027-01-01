@@ -1,0 +1,47 @@
+{{- if .Values.reports.enabled }}
+# This template has two real and common mistakes on purpose: the connection
+# string, password included, is a literal environment value, and the start-up
+# line prints it. The support bundle has to survive both.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reports
+  namespace: {{ .Values.bookstore.namespace.name }}
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: cleanup } }
+  template:
+    metadata:
+      labels: { app: cleanup }   # reuses the batch edge to postgres
+    spec:
+      {{- include "product.podSecurity" . | nindent 6 }}
+      containers:
+        - name: reports
+          image: {{ include "product.image" .Values.reports.image | quote }}
+          env:
+            - name: REPORT_DSN
+              value: "postgresql://{{ .Values.bookstore.dbCredentials.POSTGRES_USER }}:{{ .Values.bookstore.dbCredentials.POSTGRES_PASSWORD }}@{{ .Values.bookstore.database.host }}/{{ .Values.bookstore.dbCredentials.POSTGRES_DB }}"
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              echo "reports: connecting to $REPORT_DSN"
+              while true; do
+                # Ready means "the database lets me in". The table comes from a
+                # hook that runs only after every Pod is Ready, so a probe
+                # that needed the table would deadlock the install.
+                if psql "$REPORT_DSN" -Atc 'SELECT 1' >/dev/null; then
+                  n=$(psql "$REPORT_DSN" -Atc 'SELECT count(*) FROM invoices' 2>/dev/null || echo no)
+                  echo "reports: $n invoices"; touch /tmp/ok
+                else
+                  echo "reports: query failed"; rm -f /tmp/ok
+                fi
+                sleep 10
+              done
+          readinessProbe:
+            exec: { command: ["test", "-f", "/tmp/ok"] }
+            periodSeconds: 5
+          {{- include "product.containerSecurity" . | nindent 10 }}
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 16Mi }
+{{- end }}
