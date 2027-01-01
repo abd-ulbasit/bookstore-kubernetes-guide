@@ -1,6 +1,6 @@
 # Bookstore Platform, Part 15 ch.08: the flagsmith namespace and the
 # controls the Flagsmith chart does not set itself. Apply before the Helm
-# install (see the chapter).
+# install (see README.md).
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -71,7 +71,7 @@ spec:
         - podSelector: {}
       ports:
         - { protocol: TCP, port: 8000 }
-    # The catalog calls the API on port 8000 (08, section 3).
+    # The catalog calls the API on port 8000 (README.md, section 3).
     - from:
         - namespaceSelector:
             matchLabels: { kubernetes.io/metadata.name: bookstore-platform-catalog }

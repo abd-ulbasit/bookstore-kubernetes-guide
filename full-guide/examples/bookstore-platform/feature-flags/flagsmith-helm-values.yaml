@@ -1,7 +1,7 @@
 # Bookstore Platform, Part 15 ch.08: Flagsmith values for the upstream
 # flagsmith/flagsmith chart, version 0.85.0 (appVersion 2.286.0).
 #
-# Install with the chapter's commands (not run for this guide):
+# Install with the commands in README.md (not run for this guide):
 #   helm upgrade --install flagsmith flagsmith/flagsmith \
 #     --version 0.85.0 --namespace flagsmith --wait \
 #     --values flagsmith-helm-values.yaml
@@ -20,7 +20,7 @@ api:
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { cpu: "1", memory: 1Gi }
-  # The chart creates no ServiceAccount, so the chapter creates this one.
+  # The chart creates no ServiceAccount, so flagsmith-namespace.yaml creates this one.
   serviceAccountName: flagsmith-api
   podSecurityContext:
     runAsNonRoot: true
@@ -36,7 +36,7 @@ api:
     # has no local-password login.
     ENABLE_ADMIN_ACCESS_USER_PASS: "false"
   # Pods mount the database URL and Django key from the ExternalSecret
-  # target (see the chapter), not from literals.
+  # target (see README.md), not from literals.
   secretKeyFromExistingSecret:
     enabled: true
     name: flagsmith-api-secrets

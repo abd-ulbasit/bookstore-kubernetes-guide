@@ -29,6 +29,8 @@
     {"ask": "api server down", "want": ["19.05"], "kind": "error"},
     {"ask": "helm another operation in progress", "want": ["07.01"], "kind": "error"},
     {"ask": "namespace stuck terminating", "want": ["08.05"], "kind": "error"},
+    {"ask": "feature flag kill switch", "want": ["15.08"], "kind": "concept"},
+    {"ask": "dark launch with openfeature and flagd", "want": ["15.08"], "kind": "concept"},
     {"ask": "cpu throttling", "want": ["19.02", "06.06"], "kind": "error"},
 
     {"ask": "difference between deployment and statefulset", "want": ["01.05"], "kind": "concept"},
