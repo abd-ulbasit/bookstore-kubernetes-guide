@@ -134,6 +134,8 @@
     {"ask": "opentelemetry", "want": ["06.03", "13.09"], "kind": "tool"},
     {"ask": "ray cluster", "want": ["12.23"], "kind": "ml"},
     {"ask": "jupyter notebook", "want": ["12.05"], "kind": "ml"},
+    {"ask": "rag evaluation gate", "want": ["12.28"], "kind": "ml"},
+    {"ask": "pgvector row level security", "want": ["12.28"], "kind": "ml"},
     {"ask": "llm gateway", "want": ["12.26"], "kind": "ml"},
     {"ask": "mlflow model registry", "want": ["12.08", "13.08"], "kind": "ml"},
     {"ask": "all-reduce", "want": ["12.22", "12.12"], "kind": "ml"},

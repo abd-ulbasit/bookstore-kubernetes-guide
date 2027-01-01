@@ -60,6 +60,10 @@ The LLM gateway of [12.26][c1226] would stand in front of the route here, and
 handle clients, keys and token budgets. The controller would still move only
 the route's weights; the lab does not run that gateway.
 
+[12.28](28-a-retrieval-service-with-an-evaluation-gate.md) uses the same
+question-by-question comparison to gate an application that retrieves
+documents before a model answers.
+
 ## Mental model
 
 A release asks three questions, in this order.

@@ -153,7 +153,7 @@ the risk is gone.
 | LLM05 Improper Output Handling | The gateway returns the model's text to the caller | The caller must treat the text as untrusted. Nothing here checks the output. | Owned by [12.10](10-securing-agents-and-mcp-servers.md) |
 | LLM06 Excessive Agency | No tools are defined for the model in this service | None here. The application decides what a model may call. | Owned by [12.10](10-securing-agents-and-mcp-servers.md) |
 | LLM07 System Prompt Leakage | vLLM holds no system prompt | Any system prompt an application adds should be treated as readable. The application owns it. | Owned by [12.10](10-securing-agents-and-mcp-servers.md) |
-| LLM08 Vector and Embedding Weaknesses | No vector store in this service | Nothing to run. The OWASP entry is the reference. | Cited ([OWASP LLM Top 10](https://genai.owasp.org/llm-top-10/)) |
+| LLM08 Vector and Embedding Weaknesses | No vector store in this service | Nothing to run here. [12.28](28-a-retrieval-service-with-an-evaluation-gate.md) runs one, with two tenants and a planted document (LLM09 in the 2026 list). | Cited ([OWASP LLM Top 10](https://genai.owasp.org/llm-top-10/)) |
 | LLM09 Misinformation | The model can be wrong | The evaluation gate in [12.07](07-ml-pipelines-and-workflows.md). It is a quality check, not a security control. | Cited (12.07) |
 | LLM10 Unbounded Consumption | One tenant's requests, long contexts and outbound calls cost everyone | Body cap and per-tenant rate limit at the gateway, context length in vLLM (step 18). Egress rate limit at the egress gateway (step 21). | Run (steps 18, 21) |
 

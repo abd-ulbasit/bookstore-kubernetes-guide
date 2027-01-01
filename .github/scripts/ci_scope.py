@@ -40,7 +40,7 @@ TERRAFORM = tuple(f"full-guide/examples/{t}" for t in (
     "infra-repo/envs/dev", "infra-repo/envs/prod"))
 # A root with a lock file that the terraform job has never covered.
 TERRAFORM_NOT_IN_CI = ("full-guide/examples/bookstore/policy/terraform",)
-EXAMPLE_DIRS = ("aks", "bookstore", "bookstore-platform", "checkpoint-calc", "controller-engineering",
+EXAMPLE_DIRS = ("aks", "ask-books", "bookstore", "bookstore-platform", "checkpoint-calc", "controller-engineering",
                 "etcd-operator", "external-controller", "gke", "inference-fleet", "infra-repo", "labs",
                 "llm-gateway", "ml-submit", "model-release", "node-repair", "ops-scripts", "partition-lab",
                 "scheduler-plugin", "security-lab", "services", "serving-calc", "ship-to-customer")
