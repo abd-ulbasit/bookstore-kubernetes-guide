@@ -12,7 +12,7 @@
 
 A standalone, hands-on Kubernetes learning guide that takes you from container
 fundamentals to running multi-region production platforms across
-**19 Parts / 200 chapters**, all anchored on one evolving microservices
+**19 Parts / 201 chapters**, all anchored on one evolving microservices
 application, *Bookstore*. Concepts compound instead of resetting per topic:
 every chapter's hands-on section advances the *same* app.
 
@@ -78,7 +78,7 @@ both just work. Config: [`.devcontainer/`](.devcontainer/).
 
 | Path | Contents |
 |---|---|
-| `full-guide/00-foundations/` … `15-day-to-day-production-ops/` | The chapters themselves (172 of them). Each one has a per-chapter learning-metadata block, a self-assessment section with collapsible answers, and runnable hands-on steps that touch the example trees below. |
+| `full-guide/00-foundations/` … `15-day-to-day-production-ops/` | The chapters themselves (173 of them). Each one has a per-chapter learning-metadata block, a self-assessment section with collapsible answers, and runnable hands-on steps that touch the example trees below. |
 | `full-guide/18-devsecops-practice/` | Part 18: twelve chapters on the practice around the controls (threat modelling, vulnerability ranking, pipeline and application attacks, runners, secrets, posture, detection). Labs run on kind and GitHub Actions runners |
 | `full-guide/19-running-kubernetes-yourself/` | Part 19: running Kubernetes yourself (the kubelet, cgroups, containerd, etcd and kubeadm, worked on a kind node). All eight chapters are written. Read it after Part 08 |
 | `full-guide/20-services-behind-the-platform/` | Part 20: services behind the platform (writing, querying, speeding up and reviewing the Go services that run on the cluster). The overview page and all eight chapters are written. Read it after Part 06 |
