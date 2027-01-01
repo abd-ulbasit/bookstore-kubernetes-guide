@@ -92,14 +92,16 @@ that sentence.
   happens when the hashed value is not stable.
 - **The default is a decision.** For a new code path it is "off": losing the
   flags must not expose untested code. For a kill switch it is usually "on":
-  losing the flags must not switch the product off. Neither is safe in every
-  failure, and step 4 shows a kill switch undone by an outage.
+  losing the flags must not switch the product off. For an experiment it is
+  the control variant. No default is safe in every failure, and step 4 shows a
+  kill switch undone by an outage.
 - **Flags are not authorization.** A flag picks between code paths the caller
   may already use. Whether the caller may act stays a server-side check with
   its own tests.
 - **Providers.** The code talks to the **OpenFeature** SDK, and a **provider**
   plugs a flag system in behind it. OpenFeature is a CNCF Incubating project
-  ([CNCF][cncf]).
+  ([CNCF][cncf]). The cost is that vendor features outside the OpenFeature
+  API need the vendor's own SDK.
 
     | Provider | Who runs it | Where flag data lives |
     |---|---|---|
@@ -210,16 +212,16 @@ A line `# ...` marks lines left out. Compare times only within that run.
 - **OpenFeature Go SDK 1.21.0** ([release][sdkrel]) with the **flagd provider
   0.8.2** ([source][prov]).
 - **Go 1.26.12**, distroless `static-debian12` runtime; **promtool 3.17.0**.
-- Runner: 4 vCPU, about 16 GiB. The lab step took 32 minutes in the recorded
+- Runner: 4 vCPU, about 16 GiB. The lab step took 31 minutes in the recorded
   run. It was not recorded on a laptop or on arm64.
 
 The footprint with the lab deployed:
 
 <!-- gate: output -->
 ```text
-bookstore-control-plane 726.1MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=350
-full avg10=0.00 avg60=0.00 avg300=0.00 total=154
+bookstore-control-plane 724.9MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=90
+full avg10=0.00 avg60=0.00 avg300=0.00 total=79
 ```
 
 **What did not work the first time.**
@@ -608,7 +610,7 @@ probe count -users 10000
 probe same -user user-00035 -n 100
 {"fractional":[{"var":"requestId"},["on",5],["off",95]]}
 users=10000 old=9503 new=497
-user-00035, 100 requests: old old old old old old old old old old old old old old old old old old old old old old old old old old old old old new old old old old old old old old old old old old old old new old old old old old old new old new old old old old old old old old old old old old old old old old old old old old old old old old old old old old old old old old old new old old new old old old old old old old old old
+user-00035, 100 requests: old old old old old old old old old old old old old old old new old old old old old old old old old old new old new old old old old new old old old old old old old old old old old old old old old new new old old old old old old old new new old old old old old old old old old old old old old old old old old old new old old old old old old old old old old old old old old old old old old old old new
 ```
 
 The totals still look right: 497 of 10,000. The same user now flips between
@@ -655,14 +657,14 @@ its ConfigMap cache time, one minute each by default
 
 <!-- gate: output -->
 ```text
-run 1: file changed in the flagd Pod after 57.2s, SDK had the new rules after 57.2s, first new answer after 57.3s
-run 2: file changed in the flagd Pod after 54.8s, SDK had the new rules after 54.8s, first old answer after 54.8s
-run 3: file changed in the flagd Pod after 67.7s, SDK had the new rules after 67.7s, first new answer after 67.8s
-run 4: file changed in the flagd Pod after 36.7s, SDK had the new rules after 36.7s, first old answer after 36.7s
-run 5: file changed in the flagd Pod after 65.8s, SDK had the new rules after 65.8s, first new answer after 65.8s
+run 1: file changed in the flagd Pod after 35.4s, SDK had the new rules after 35.4s, first new answer after 35.4s
+run 2: file changed in the flagd Pod after 28.9s, SDK had the new rules after 28.9s, first old answer after 28.9s
+run 3: file changed in the flagd Pod after 25.7s, SDK had the new rules after 25.8s, first new answer after 25.8s
+run 4: file changed in the flagd Pod after 49.7s, SDK had the new rules after 49.7s, first old answer after 49.8s
+run 5: file changed in the flagd Pod after 71.8s, SDK had the new rules after 71.8s, first new answer after 71.9s
 ```
 
-Five runs, 36.7 to 67.8 s from `kubectl apply` to the first changed answer.
+Five runs, 25.8 to 71.9 s from `kubectl apply` to the first changed answer.
 The middle two columns show where it goes: the file reaches the flagd Pod after
 almost all of that time, and the SDK has the rules within a tenth of a second
 of the file. **The delay is the volume refresh.**
@@ -672,12 +674,12 @@ immediate refresh. So right after the apply, annotate the flagd Pod:
 
 <!-- gate: output -->
 ```text
-run 1: file changed in the flagd Pod after 0.3s, SDK had the new rules after 0.3s, first old answer after 0.4s
+run 1: file changed in the flagd Pod after 0.4s, SDK had the new rules after 0.4s, first old answer after 0.5s
 run 2: file changed in the flagd Pod after 0.3s, SDK had the new rules after 0.3s, first new answer after 0.4s
-run 3: file changed in the flagd Pod after 0.4s, SDK had the new rules after 0.4s, first old answer after 0.4s
+run 3: file changed in the flagd Pod after 0.4s, SDK had the new rules after 0.4s, first old answer after 0.5s
 ```
 
-0.4 s in three runs. The annotation needs a right that the flag editor Role
+0.4 to 0.5 s in three runs. The annotation needs a right that the flag editor Role
 does not have. `patch` on Pods can also change a running Pod's image
 ([Pod updates][podupdate]), so give it to the pipeline, in the flag service's
 own namespace, and not to every flag editor.
@@ -726,19 +728,26 @@ books-rpc:     user-00001, 6 requests: new new new new new new
 deployment.apps/flagd scaled
 books:         user-00001, 6 requests: new new new new new new
 books-rpc:     user-00001, 6 requests: old old old old old old
-# ...
+
+$ probe metrics -url http://books-rpc:8080 | grep evaluations
+k logs deploy/books-rpc | grep 'flags:'
+k logs deploy/books | grep 'flags:' | tail -3
 feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="CACHED",variant="on"} 5
 feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="STATIC",variant="on"} 1
 feature_flag_evaluations_total{error_code="",flag="search-new-engine",reason="TARGETING_MATCH",variant="on"} 6
 feature_flag_evaluations_total{error_code="GENERAL",flag="search-enabled",reason="ERROR",variant=""} 6
 feature_flag_evaluations_total{error_code="GENERAL",flag="search-new-engine",reason="ERROR",variant=""} 6
-2027/01/01 20:37:55.198061 flags: PROVIDER_READY Provider initialization successful []
-2027/01/01 20:37:57.633316 flags: PROVIDER_STALE connection error []
-2027/01/01 20:38:07.632423 flags: PROVIDER_ERROR grace period expired []
-2027/01/01 20:37:57.627523 flags: PROVIDER_STALE connection error []
-2027/01/01 20:38:07.627642 flags: PROVIDER_ERROR provider error []
-2027/01/01 20:38:22.633272 flags: PROVIDER_STALE connection error []
+2027/01/01 22:36:15.013286 flags: PROVIDER_ERROR Provider initialization failed: provider initialization deadline exceeded (500ms) []
+2027/01/01 22:36:15.535745 flags: PROVIDER_READY  []
+2027/01/01 22:36:17.565394 flags: PROVIDER_STALE connection error []
+2027/01/01 22:36:27.566327 flags: PROVIDER_ERROR grace period expired []
+2027/01/01 22:36:17.566493 flags: PROVIDER_STALE connection error []
+2027/01/01 22:36:27.567182 flags: PROVIDER_ERROR provider error []
+2027/01/01 22:36:42.568253 flags: PROVIDER_STALE connection error []
 ```
+
+The metrics and the first three log lines are `books-rpc`; the last three are
+`books`.
 
 `books` did not change. It holds the rules it received: after the disconnect it
 reports `STALE`, then `ERROR`, and keeps evaluating them
@@ -760,13 +769,13 @@ $ k rollout restart deploy/books >/dev/null; ready books books-kill
 sleep 25
 k get pods -l 'app.kubernetes.io/name in (books,books-startup,books-kill)'
 NAME                             READY   STATUS             RESTARTS      AGE
-books-6f775b67dc-9bg7v           1/1     Running            0             26s
-books-kill-6fb8fb95d-lpgj7       1/1     Running            0             26s
-books-startup-748db464b5-zt4gr   0/1     CrashLoopBackOff   2 (12s ago)   26s
+books-5869b8588f-vj2bs           1/1     Running            0             26s
+books-kill-6fb8fb95d-xf95k       1/1     Running            0             26s
+books-startup-748db464b5-5zqj7   0/1     CrashLoopBackOff   2 (13s ago)   26s
 
 $ k logs deploy/books-startup --previous 2>/dev/null | grep -v '^[{[:space:]]' | tail -3
-2027/01/01 20:38:38.137395 flags: PROVIDER_ERROR Provider initialization failed: provider initialization deadline exceeded (500ms) []
-2027/01/01 20:38:38.137689 flag provider: failed to initialize default provider "flagd": provider initialization deadline exceeded (500ms)
+2027/01/01 22:36:57.183674 flags: PROVIDER_ERROR Provider initialization failed: provider initialization deadline exceeded (500ms) []
+2027/01/01 22:36:57.183770 flag provider: failed to initialize default provider "flagd": provider initialization deadline exceeded (500ms)
 
 $ same_for books books-kill
 probe metrics -url http://books:8080 | grep evaluations
@@ -793,7 +802,7 @@ The error code in this Pod is `FLAG_NOT_FOUND`, so do not look only for a
 
 <!-- gate: output -->
 ```text
-books answered from the new engine again 2.0s after flagd was scaled up
+books answered from the new engine again 2.1s after flagd was scaled up
 ```
 
 No restart was needed. The provider reconnected on its own.
@@ -823,10 +832,10 @@ books-rpc:     user-00001, 6 requests: old old old old old old
 
 $ k logs deploy/books-rpc | grep 'flags:'
 probe metrics -url http://books-rpc:8080 | grep 'evaluations.*search-enabled'
-2027/01/01 20:38:55.845234 flags: PROVIDER_ERROR Provider initialization failed: provider initialization deadline exceeded (500ms) []
-2027/01/01 20:38:56.378693 flags: PROVIDER_READY  []
-2027/01/01 20:39:05.036877 flags: PROVIDER_STALE connection error []
-2027/01/01 20:39:15.037261 flags: PROVIDER_ERROR grace period expired []
+2027/01/01 22:37:15.758827 flags: PROVIDER_ERROR Provider initialization failed: provider initialization deadline exceeded (500ms) []
+2027/01/01 22:37:16.270739 flags: PROVIDER_READY  []
+2027/01/01 22:37:23.993427 flags: PROVIDER_STALE connection error []
+2027/01/01 22:37:33.991651 flags: PROVIDER_ERROR grace period expired []
 feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="CACHED",variant="off"} 6
 feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="STATIC",variant="off"} 1
 feature_flag_evaluations_total{error_code="GENERAL",flag="search-enabled",reason="ERROR",variant=""} 12
@@ -835,12 +844,14 @@ feature_flag_evaluations_total{error_code="GENERAL",flag="search-enabled",reason
 `books` stayed off. `books-rpc` **switched search back on**: its cached `off`
 was cleared, the evaluation failed, and the code default of the kill switch is
 `true`. A second fault undid an incident mitigation. No request failed; only
-the evaluation error metric records it.
+the evaluation error metric and the provider's own log lines record it.
 
-This is not a stable behaviour. In three earlier runs of the same step, the rpc
-service still answered from its cached `off` after 25 or 85 seconds and logged
-no disconnect (runs [1][run-k1], [2][run-k2], [3][run-k3]). Why the provider
-sometimes does not notice was not established. Do not rely on either outcome.
+This is not a stable behaviour. In two earlier runs of the same step, the rpc
+service still answered from its cached `off` after 25 and 85 seconds and
+logged no disconnect (runs [2][run-k2], [3][run-k3]). An earlier version of
+the step, on a connection that had already been through one outage, did the
+same after 20 seconds ([run][run-k1]). Why the provider sometimes does not
+notice was not established. Do not rely on either outcome.
 
 What to take from step 4:
 
@@ -870,21 +881,21 @@ errors_metric
 user-00001, 12 requests: old old old old old old old old old old old old
 feature_flag_evaluations_total{error_code="TYPE_MISMATCH",flag="search-new-engine",reason="ERROR",variant="on"} 12
 
-revert applied; first answer from the new engine after 67.4s
+revert applied; first answer from the new engine after 38.3s
 # ...
 $ probe same
 errors_metric
 user-00001, 12 requests: old old old old old old old old old old old old
 feature_flag_evaluations_total{error_code="GENERAL",flag="search-new-engine",reason="ERROR",variant=""} 12
-feature_flag_evaluations_total{error_code="TYPE_MISMATCH",flag="search-new-engine",reason="ERROR",variant="on"} 679
+feature_flag_evaluations_total{error_code="TYPE_MISMATCH",flag="search-new-engine",reason="ERROR",variant="on"} 389
 
-revert applied; first answer from the new engine after 57.1s
+revert applied; first answer from the new engine after 61.4s
 ```
 
 Both times every request went to the old engine and succeeded. The only sign is
-`reason="ERROR"` with `TYPE_MISMATCH` or `GENERAL`. The 679 in the second block
+`reason="ERROR"` with `TYPE_MISMATCH` or `GENERAL`. The 389 in the second block
 is the first fault's counter, which only grows, including while its revert was
-on the way. Each revert took about a minute (67.4 and 57.1 s), because a revert
+on the way. The reverts took 38.3 and 61.4 s, because a revert
 is one more ConfigMap change.
 
 #### Step 5c: a broken file
@@ -896,7 +907,7 @@ probe same
 probe metrics -url http://books:8080 | grep -c 'reason="ERROR"'
 probe metrics -url http://flagd:8014 | grep -o '^feature_flag_flagd_sync[a-z_]*' | sort -u
 k get pods -l app.kubernetes.io/name=flagd
-2027-01-01T20:43:59.434Z    error   runtime/runtime.go:141  error setting state: failed to unmarshal JSON string: unexpected EOF    {"component": "runtime"}
+2027-01-01T22:41:55.236Z    error   runtime/runtime.go:141  error setting state: failed to unmarshal JSON string: unexpected EOF    {"component": "runtime"}
 user-00001, 12 requests: new new new new new new new new new new new new
 0
 feature_flag_flagd_sync_client_flag_config_last_received_timestamp_seconds
@@ -906,7 +917,7 @@ feature_flag_flagd_sync_server_stream_duration_seconds_bucket
 feature_flag_flagd_sync_server_stream_duration_seconds_count
 feature_flag_flagd_sync_server_stream_duration_seconds_sum
 NAME                     READY   STATUS    RESTARTS   AGE
-flagd-66f6c98896-v7r67   1/1     Running   0          3m19s
+flagd-66f6c98896-7t6j8   1/1     Running   0          2m54s
 ```
 
 flagd logs one error and **keeps the flags it had**. It rejects a payload it
@@ -926,9 +937,9 @@ $ k delete pod -l app.kubernetes.io/name=flagd --wait=true
 sleep 20
 k get pods -l app.kubernetes.io/name=flagd
 probe same
-pod "flagd-66f6c98896-v7r67" deleted from p15-08-flags namespace
+pod "flagd-66f6c98896-7t6j8" deleted from p15-08-flags namespace
 NAME                     READY   STATUS    RESTARTS   AGE
-flagd-66f6c98896-kpk2d   0/1     Running   0          22s
+flagd-66f6c98896-r57vx   0/1     Running   0          22s
 user-00001, 12 requests: new new new new new new new new new new new new
 ```
 
@@ -946,7 +957,7 @@ deployment.apps/flagd patched
 user-00001, 12 requests: old old old old old old old old old old old old
 feature_flag_evaluations_total{error_code="FLAG_NOT_FOUND",flag="search-new-engine",reason="ERROR",variant=""} 12
 
-revert applied; first answer from the new engine after 48.3s
+revert applied; first answer from the new engine after 31.4s
 ```
 
 The empty flagd counted as ready, `books` connected to it and received **no
@@ -1009,19 +1020,22 @@ Errors are labelled by engine, and only `new` has them: 98 of 1,000 requests.
 Label your business metrics with the variant that served the request. Without
 that label, this is an error rate of about 10 percent with no named cause.
 
-Now switch the flag off and time the last failed request, with 2 replicas:
+Now turn the flag on for everyone, so that every query with a number fails,
+then switch it off and time the last failed request, with 2 replicas. Each line
+also gives the last error from the new engine and counts the failures by
+outcome:
 
 <!-- gate: output -->
 ```text
-run 1, flag: last failed request 53.9s after the command
-run 2, flag: last failed request 49.3s after the command
-run 3, flag: last failed request 72.5s after the command
-run 4, flag: last failed request 38.3s after the command
-run 5, flag: last failed request 18.2s after the command
+run 1, flag: last failed request 68.0s, last new-error 68.0s; failed: new-error=3204
+run 2, flag: last failed request 51.3s, last new-error 51.3s; failed: new-error=2440
+run 3, flag: last failed request 58.3s, last new-error 58.3s; failed: new-error=2760
+run 4, flag: last failed request 60.3s, last new-error 60.3s; failed: new-error=2863
+run 5, flag: last failed request 55.2s, last new-error 55.2s; failed: new-error=2624
 # ...
-run 1, flag-nudged: last failed request 5.3s after the command
-run 2, flag-nudged: last failed request 0.3s after the command
-run 3, flag-nudged: last failed request 0.4s after the command
+run 1, flag-nudged: last failed request 0.3s, last new-error 0.3s; failed: new-error=100
+run 2, flag-nudged: last failed request 0.4s, last new-error 0.4s; failed: new-error=106
+run 3, flag-nudged: last failed request 0.3s, last new-error 0.3s; failed: new-error=102
 ```
 
 Then release the same fault **without** a flag (image v2, the new engine
@@ -1029,18 +1043,23 @@ always) and remove it with `kubectl rollout undo`:
 
 <!-- gate: output -->
 ```text
-run 1, undo: last failed request 11.1s after the command
-run 2, undo: last failed request 2.6s after the command
-run 3, undo: last failed request 2.6s after the command
-run 4, undo: last failed request 2.7s after the command
-run 5, undo: last failed request 2.7s after the command
+run 1, undo: last failed request 2.6s, last new-error 2.6s; failed: new-error=183
+run 2, undo: last failed request 2.7s, last new-error 2.7s; failed: new-error=188
+run 3, undo: last failed request 7.1s, last new-error 2.0s; failed: new-error=168 unreachable=1
+run 4, undo: last failed request 2.6s, last new-error 2.6s; failed: new-error=184
+run 5, undo: last failed request 2.6s, last new-error 2.6s; failed: new-error=188
 ```
 
 | Way back | Runs | Last failed request after the command |
 |---|---|---|
-| Flag off, ConfigMap only | 5 | 18.2 to 72.5 s |
-| Flag off, then annotate the flagd Pod | 3 | 0.3 to 5.3 s |
-| `kubectl rollout undo` | 5 | 2.6 to 11.1 s |
+| Flag off, ConfigMap only | 5 | 51.3 to 68.0 s |
+| Flag off, then annotate the flagd Pod | 3 | 0.3 to 0.4 s |
+| `kubectl rollout undo` | 5 | 2.6 to 7.1 s |
+
+The client counts a request that gets no answer within its 5 s timeout as a
+failure, `unreachable`. Undo run 3 had one: the new engine's last error came at
+2.0 s and the last failure at 7.1 s. Why that request got no answer was not
+established. In the other four runs the last failure was at 2.6 to 2.7 s.
 
 **The prediction was wrong.** A flag delivered through a mounted ConfigMap was
 slower than a rollback here. The flag was fastest only with the annotation.
@@ -1050,18 +1069,20 @@ while a flag change restarts none of the application's Pods. Measure both on
 your cluster before an incident chooses for you.
 
 What the flag did keep: the other changes in the release stayed, no Pod was
-restarted, and the half of the users on the old engine were never touched.
+restarted, and in step 6a the half of the users on the old engine were never
+touched.
 
 ### Step 7: one request, one answer
 
 A request here does two things: find titles, then rank them, 200 ms apart. Both
-depend on the engine. One build reads the flag once; the other reads it at each
-stage. The flag flips six times during the load.
+depend on the engine. One Deployment reads the flag
+once. The other runs the same image with `READ_FLAG_TWICE=true` and reads it
+at each stage. The flag flips six times during the load.
 
 <!-- gate: output -->
 ```text
-read once:  requests=4500 old=3061 new=1153 new-error=286
-read twice: requests=4500 old=3002 new=1106 mixed=106 new-error=286
+read once:  requests=4500 old=3182 new=1053 new-error=265
+read twice: requests=4500 old=3122 new=1005 mixed=108 new-error=265
 ```
 
 Reading twice served 106 requests **found by one engine and ranked by the
@@ -1193,7 +1214,7 @@ users=1000 new=1000
 $ probe count -users 1000
 probe metrics -url http://books:8080 | grep evaluations
 users=1000 new=1000
-feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="STATIC",variant="on"} 2000
+feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="STATIC",variant="on"} 1000
 
 $ lint "$work/v2" "$work/removed.json"
 flaglint: ok
@@ -1201,9 +1222,14 @@ exit=0
 ```
 
 The new version answers with the new engine and never asks about the removed
-flag: only `search-enabled` appears in its counters. Removal is therefore
-three changes in order: code with the flag marked retiring, the rollout, then
-the flag. Until the last step you can still roll back to code that reads it.
+flag: only `search-enabled` appears in its counters. The counter reads 1,000,
+not 2,000, so the new Pod did not serve one of the two counts. The likely
+reason is that the first one still reached the old Pod in its `preStop` pause:
+`rollout status` returns before old Pods are gone. Check `kubectl get pods`
+yourself before you delete the flag; the lab's `ready` does not. Removal is
+therefore three changes in order: code with the flag marked retiring, the
+rollout, then the flag. Until the last step you can still roll back to code
+that reads it.
 
 ## Where Flagsmith fits
 
@@ -1224,7 +1250,8 @@ from this chapter, whatever the provider:
   keep the record yourself: a reviewed pull request or an incident log entry
   with who, when, old value and new value.
 - Measure the delivery delay and the outage behaviour of its Go provider. Steps
-  3 and 4 show flagd's, and they do not transfer.
+  3 and 4 show flagd's, and they do not transfer. Flagsmith's SDK can also
+  [evaluate locally][fslocal], which changes both.
 
 ## How it works under the hood
 
@@ -1295,7 +1322,8 @@ kubectl -n <NAMESPACE> annotate pod -l <FLAGD_LABEL> \
   flags/nudge="$(date +%s)" --overwrite
 
 # Did flagd reject the file? Its flags stay as they were if so
-kubectl -n <NAMESPACE> logs deploy/flagd | grep 'error setting state'
+kubectl -n <NAMESPACE> logs -l <FLAGD_LABEL> --tail=-1 --prefix |
+  grep 'error setting state'
 
 # Who may change flags?
 kubectl -n <NAMESPACE> auth can-i patch configmap/flags --as=<IDENTITY>
@@ -1431,7 +1459,8 @@ Checklist:
 [lint]: ../examples/services/flags/cmd/flaglint/
 [driver]: ../examples/services/flags/k8s/driver.yaml
 [fsdir]: ../examples/bookstore-platform/feature-flags/README.md
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53194553904
+[fslocal]: ../examples/bookstore-platform/feature-flags/README.md#how-flagsmith-evaluates-not-run
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53208869361
 [run-links]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53176213437
 [run-prestop]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53178454482
 [run-k1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53183784206

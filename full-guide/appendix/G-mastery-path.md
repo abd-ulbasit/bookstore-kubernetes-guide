@@ -793,7 +793,7 @@ pack rests on. 10.13 follows them: the same kind of repository run by a
 team. It adds 11.12 because the cert-manager scenario rests on it;
 11.12 points at 11.04 and 11.05 for background. 08.08 uses the client patterns
 of 11.14: read that section when 08.08 asks. Part 15 has labs in 15.02, 15.07,
-15.09 and 15.11. The rest of Part 15 is reading. The delivery pack of the
+15.08, 15.09 and 15.11. The rest of Part 15 is reading. The delivery pack of the
 gauntlet belongs to this route.
 
 Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to

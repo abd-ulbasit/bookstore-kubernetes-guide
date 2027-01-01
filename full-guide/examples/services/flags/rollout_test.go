@@ -68,6 +68,9 @@ func TestShippedFileKeepsEveryoneOnTheOldEngine(t *testing.T) {
 
 func TestGrowingThePercentageKeepsWhoWasIn(t *testing.T) {
 	five := onNew(load(t, `{"fractional":[["on",5],["off",95]]}`), 2000)
+	if len(five) == 0 {
+		t.Fatal("nobody is in at 5 percent")
+	}
 	quarter := onNew(load(t, `{"fractional":[["on",25],["off",75]]}`), 2000)
 	for u := range five {
 		if !quarter[u] {
@@ -79,6 +82,9 @@ func TestGrowingThePercentageKeepsWhoWasIn(t *testing.T) {
 // Writing the variants in the other order moves the "on" range to the far end.
 func TestSwappingTheOrderMovesEveryone(t *testing.T) {
 	five := onNew(load(t, `{"fractional":[["on",5],["off",95]]}`), 2000)
+	if len(five) == 0 {
+		t.Fatal("nobody is in at 5 percent")
+	}
 	swapped := onNew(load(t, `{"fractional":[["off",75],["on",25]]}`), 2000)
 	for u := range five {
 		if swapped[u] {

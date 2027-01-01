@@ -9,6 +9,10 @@ tests:
       - series: 'feature_flag_evaluations_total{flag="search-new-engine",variant="on",reason="ERROR",error_code="TYPE_MISMATCH",pod="a"}'
         values: '0+60x10'
     alert_rule_test:
+      # Pending, not firing: this check fails if "for" is removed.
+      - eval_time: 2m
+        alertname: FlagEvaluationErrors
+        exp_alerts: []
       - eval_time: 5m
         alertname: FlagEvaluationErrors
         exp_alerts:

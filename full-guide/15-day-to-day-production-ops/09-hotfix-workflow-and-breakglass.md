@@ -73,8 +73,8 @@ the page fires. The team's options:
 1. **Rollback** ([ch.07](07-rollback-playbook.md)): 2-5 minutes for
    code; the right choice when a rollback target exists.
 2. **Flag flip** ([ch.08](08-feature-flags-and-dark-launches.md)):
-   < 60 seconds for kill switches; the right choice when the
-   regression is flag-gated.
+   as fast as your flag delivery (measured in 15.08); the right
+   choice when the regression is flag-gated.
 3. **Hotfix forward**: required when neither of the above works
    (the fix is a forward change; no rollback target; not flag-gated).
 
@@ -97,14 +97,14 @@ to use 99% of the time.
 
 **The hotfix workflow is the slowest acceptable emergency lane. It is
 SLOWER than rollback (which is < 5 min); it is SLOWER than flag flip
-(which is < 1 min); it is FASTER than normal CI (which is > 25 min)
-because it drops the slowest gates while keeping the safety-critical
-ones. Every gate dropped is named; every drop is justified; every
+(as fast as your flag delivery, measured in 15.08); it is FASTER than
+normal CI (which is > 25 min) because it drops the slowest gates while keeping
+the safety-critical ones. Every gate dropped is named; every drop is justified; every
 drop is restored on the cleanup PR.**
 
 - **The four-gate decision.** A P0 incident triggers four
   sequential questions:
-  1. **Could a flag flip mitigate?** → Use flag flip ([ch.08](08-feature-flags-and-dark-launches.md)); 60 seconds. No hotfix.
+  1. **Could a flag flip mitigate?** → Use flag flip ([ch.08](08-feature-flags-and-dark-launches.md)); as fast as your flag delivery. No hotfix.
   2. **Could a rollback mitigate?** → Use rollback ([ch.07](07-rollback-playbook.md)); 2-5 minutes. No hotfix.
   3. **Is the fix small + known?** → Hotfix lane. Continue.
   4. **Is the fix unknown?** → Open the alert runbook; this is still
@@ -241,7 +241,7 @@ flowchart TD
     g1{"Could a feature-flag<br/>flip mitigate?<br/>(ch.08)"}
     g2{"Could a rollback<br/>mitigate? (ch.07)"}
     g3{"Is the fix<br/>small + KNOWN?"}
-    flag["FLAG FLIP<br/>(60s)"]
+    flag["FLAG FLIP<br/>(delivery delay)"]
     rb["ROLLBACK<br/>(2-5m)"]
     hotfix["HOTFIX LANE<br/>(5-15m)"]
     diag["DIAGNOSE PHASE;<br/>open alert runbook"]
@@ -2105,13 +2105,13 @@ post-breakglass cleanup checklist is in
    load-bearing?**
     <details><summary>Show answer</summary>
 
-    The order is from fastest to slowest mitigation: flag flip (60s) → rollback
-    (2-5min) → hotfix (5-8min CI fast path) → diagnose (open-ended). Each
-    subsequent step is slower and consumes more discipline-debt to execute, so
-    you only take it if the prior step doesn't apply. A team that jumps to
+    The order is flag flip (as fast as your flag delivery, measured in 15.08;
+    it changes the least) → rollback (2-5min) → hotfix (5-8min CI fast path) →
+    diagnose (open-ended). Each later step changes more and consumes more
+    discipline-debt, so you only take it if the prior step doesn't apply. A team that jumps to
     "hotfix" without first asking "could a flag flip mitigate?" wastes the
-    60-second option in favor of a 5-minute one: every saved minute is
-    customer impact avoided. Diagnose is the last resort because you're
+    smallest change available: every saved minute is customer impact
+    avoided. Diagnose is the last resort because you're
     explicitly admitting you don't yet know the fix; that's the longest path
     and the one with the most uncertainty.
 

@@ -236,7 +236,7 @@ flowchart TD
     when{"Did a deploy land<br/>in the last 30 minutes?"}
     what{"What changed in the deploy?"}
     flag{"Could a feature-flag flip<br/>mitigate first?"}
-    flagged["FLAG FLIP<br/>(60s)<br/>see ch.08"]
+    flagged["FLAG FLIP<br/>(delivery delay)<br/>see ch.08"]
     code["Image-tag bump only?"]
     config["Helm values / Kustomize<br/>patch / NetworkPolicy<br/>edit?"]
     schema{"Did the deploy include a<br/>NON-additive SQL migration?<br/>(DROP / ALTER NOT NULL)"}
@@ -295,7 +295,8 @@ CONFIG                bad Helm values / Kustomize patch          git revert + ar
 ─────────────────     ────────────────────────────────────────   ─────────────────────       ───────────
 
 PRE-FLIGHT (every rollback):
-  1. Could a feature-flag flip mitigate first? (faster; lower blast radius)
+  1. Could a feature-flag flip mitigate first? (lower blast radius;
+     faster only if the flag delivery is)
   2. Did the bad release include a forward-only DB migration? (if yes:
      DATA rollback FIRST; CODE rollback alone corrupts data)
   3. What's the blast radius? One tenant / one region / cluster-wide?
