@@ -242,9 +242,10 @@ page cache too.
 are not in the recording. The static check also reported
 `encoding/json.Unmarshal` in workflow code as non-deterministic, through the
 Go runtime, so expect findings you have to read. And the refund that the
-"Rebuild it" check makes fail is limited to 8 failures, because the SDK's test
-environment gave up on an activity that failed more often, although its retry
-policy set no limit.
+"Rebuild it" check makes fail stops at 8 failures, because the SDK's
+[test environment][testsuite] caps a retry policy with no `MaximumAttempts` at
+10 attempts. The server does not, so a unit test cannot show that a step is
+retried for ever.
 
 ### The server and the manifests
 
@@ -254,9 +255,9 @@ setup that keeps its state in a real database. It is not highly available.
 
 The namespace and the server are below, as the script applies them. The Secret
 `db` is created by the script from a random password. PostgreSQL, the schema
-Job, the operator Pod, the UI, the Services, the program's own Deployments and
-the shop's NetworkPolicies are in the [script][script], not here. Each Pod
-carries the same security fields.
+Job, the operator Pod, the UI, the Services, the program's own Deployments, the
+shop's NetworkPolicies and the stranger Pod of step 10 are in the
+[script][script], not here. Each Pod carries the same security fields.
 
 ```yaml
 apiVersion: v1
@@ -1546,9 +1547,11 @@ tp task-queue describe -t fulfilment | grep -A3 'Task Queue Statistics'
 ```text
 Task Queue Statistics:
     BuildID    TaskQueueType  ApproximateBacklogCount  ApproximateBacklogAge  BacklogIncreaseRate  TasksAddRate  TasksDispatchRate
-  UNVERSIONED  workflow                            30  33.140722436s                   0.45191917    0.45191917                  0
   UNVERSIONED  activity                             0  0s                                       0             0                  0
+  UNVERSIONED  workflow                             0  0s                             -0.95068467             0         0.95068467
 ```
+
+Both queues are back to 0.
 
 The age is the better alert, since a busy queue can be long and quick. The
 server exports `approximate_backlog_count` and `approximate_backlog_age_seconds`
@@ -1764,6 +1767,10 @@ status, and the names of the activities. So put no personal data in a workflow
 ID, and treat search attributes the same way, since the codec does not cover
 them ([data converters][converters]).
 
+The codec does not reach your own logs. The SDK logs a failed activity with its
+error text, so the declined-card message still puts the name into the worker
+Pod's log. Keep personal data out of error messages.
+
 To give operators the clear text again, a [codec server][dataenc] decodes for
 the UI and CLI on request. It can read everything, so it needs authentication
 and authorisation of its own. It was not run here. The codec in this program
@@ -1910,6 +1917,9 @@ spec:
       ports: [{port: 7233}]
 ```
 
+A Deployment per release, as in 7e, needs a label that all releases share (here
+`part-of: fulfilment`) in this rule.
+
 ```bash
 kubectl apply -f policy.yaml
 sleep 5
@@ -1940,9 +1950,9 @@ answer. The shop's own order still finishes.
 
 Know what this control is. It decides by namespace and Pod label, not by who is
 asking. Anyone who can create a Pod labelled `app: worker` in `p20-08-shop`
-gets full access again, and every allowed Pod may do everything: start, signal,
-cancel, terminate, read every history. Anyone who may `exec` into the operator
-Pod has the same. The shop's namespace has had its own default deny since the
+gets full access again and can mount the codec key, and every allowed Pod may do
+everything: start, signal, cancel, terminate, read every history. Anyone who may
+`exec` into the operator Pod has the same. The shop's namespace has had its own default deny since the
 set-up, with allows for DNS, the server, the provider and step 1's service, as
 in [02.06][c0206]. Those policies are in the [script][script]. They do not help
 here: the stranger is stopped at the server's end.
@@ -2176,6 +2186,9 @@ Checklist:
 
     Terminate, cancel or signal any run, and read workflow IDs, types, activity
     names and timings. The codec hides payloads; it gives no authorisation.
+    Whoever can create that Pod in `p20-08-shop` can also mount the `codec-key`
+    Secret and read the payloads. The codec protects against someone who has
+    only the database, a backup or the UI.
 
     </details>
 
@@ -2221,6 +2234,7 @@ accident.
 [c1507]: ../15-day-to-day-production-ops/07-rollback-playbook.md
 [c2002]: 02-writes-that-stay-correct.md
 [c2007]: 07-running-a-message-pipeline-from-the-consumer-side.md
+[testsuite]: https://github.com/temporalio/sdk-go/blob/v1.53.0/internal/internal_workflow_testsuite.go
 [script]: ../examples/security-lab/labs/20-08.sh
 [transcript]: ../examples/security-lab/evidence/20-08.txt
 [run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53201414419

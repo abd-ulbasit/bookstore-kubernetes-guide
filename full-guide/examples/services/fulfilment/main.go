@@ -171,7 +171,9 @@ func runWorker(ctx context.Context, c config, release, buildID string, a *Activi
 
 func serve(ctx context.Context, h http.Handler) error {
 	s := &http.Server{Addr: ":8080", Handler: h, ReadHeaderTimeout: 5 * time.Second}
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -180,6 +182,8 @@ func serve(ctx context.Context, h http.Handler) error {
 	if err := s.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	// ListenAndServe returns at once; wait for the requests in hand.
+	<-drained
 	return nil
 }
 
