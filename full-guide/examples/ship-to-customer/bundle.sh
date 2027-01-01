@@ -22,7 +22,7 @@ while read -r name source keys; do
   oras cp ${from[@]+"${from[@]}"} --platform "$platform" "$source" --to-oci-layout "$b/images:$name" </dev/null >/dev/null
   echo "$name $(oras resolve --oci-layout "$b/images:$name" </dev/null) $keys" >>"$b/images.lock"
 done <"$list"
-(cd "$b" && find . -type f ! -name 'SHA256SUMS*' | LC_ALL=C sort | while read -r f; do sha256sum "$f"; done >SHA256SUMS)
+(cd "$b" && find . ! -type d ! -path ./SHA256SUMS ! -path ./SHA256SUMS.sigstore.json | LC_ALL=C sort | while read -r f; do sha256sum "$f"; done >SHA256SUMS)
 COSIGN_PASSWORD="${COSIGN_PASSWORD:-}" cosign sign-blob --yes --key "$key" --use-signing-config=false --tlog-upload=false \
   --bundle "$b/SHA256SUMS.sigstore.json" "$b/SHA256SUMS" >/dev/null 2>&1
 COPYFILE_DISABLE=1 tar -C "$b" -cf "$out" .

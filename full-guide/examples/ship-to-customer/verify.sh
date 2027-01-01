@@ -12,7 +12,7 @@ cosign verify-blob --key "$2" --bundle SHA256SUMS.sigstore.json --insecure-ignor
   refuse "the signature does not match SHA256SUMS"
 echo "signature: SHA256SUMS is signed with the vendor's key"
 sha256sum -c SHA256SUMS >/dev/null 2>&1 || refuse "a file differs from SHA256SUMS: $(sha256sum -c SHA256SUMS 2>/dev/null | grep -v ': OK$' | head -1)"
-extra=$(comm -13 <(awk '{print $2}' SHA256SUMS | LC_ALL=C sort) <(find . -type f ! -name 'SHA256SUMS*' | LC_ALL=C sort))
+extra=$(comm -13 <(awk '{print $2}' SHA256SUMS | LC_ALL=C sort) <(find . ! -type d ! -path ./SHA256SUMS ! -path ./SHA256SUMS.sigstore.json | LC_ALL=C sort))
 [ -z "$extra" ] || refuse "a file that SHA256SUMS does not list: $extra"
 echo "files: $(wc -l <SHA256SUMS | tr -d ' ') match, none unlisted"
 n=0

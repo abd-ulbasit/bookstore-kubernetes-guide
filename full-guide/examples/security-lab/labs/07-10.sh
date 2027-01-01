@@ -173,9 +173,10 @@ YAML
 
 registry_up() { # name host-port [network]
   docker inspect "$1" >/dev/null 2>&1 && fail "a container named $1 already exists; remove it first"
+  # Recorded before the run: a port that is taken still leaves a container behind.
+  made_containers="$made_containers $1"
   docker run -d --name "$1" ${3:+--network "$3"} --cap-drop ALL --security-opt no-new-privileges \
     -p "127.0.0.1:$2:5000" "$REGISTRY_IMAGE" >/dev/null || fail "cannot start $1"
-  made_containers="$made_containers $1"
   local i; for i in $(seq 1 30); do curl -fs "http://127.0.0.1:$2/v2/" >/dev/null 2>&1 && return; sleep 1; done
   fail "$1 does not answer"
 }
@@ -318,8 +319,14 @@ CMD
 docker exec $NODE sh -c 'cd /root/p07-10/bundle && sed -i "s/^[0-9a-f]*  .\/chart.tgz$/$(sha256sum ./chart.tgz | cut -d" " -f1)  .\/chart.tgz/" SHA256SUMS'; verify_on_node
 CMD
   check "a rewritten checksum list is refused" bash -c "! docker exec -e HOME=/tmp $NODE bash -c 'PATH=/root/p07-10:\$PATH bash /root/p07-10/verify.sh /root/p07-10/bundle /root/p07-10/vendor.pub'"
+  echo '## step 4d: deliberate: a file added beside the listed ones'
+  carry dist/hand.tar
+  run <<'CMD'
+docker exec $NODE cp /root/p07-10/bundle/admin/cluster-admin.yaml /root/p07-10/bundle/admin/SHA256SUMS-extra.yaml; verify_on_node
+CMD
+  check "an added file is refused" bash -c "docker exec -e HOME=/tmp $NODE bash -c 'PATH=/root/p07-10:\$PATH bash /root/p07-10/verify.sh /root/p07-10/bundle /root/p07-10/vendor.pub' 2>&1 | grep -q 'does not list: ./admin/SHA256SUMS-extra.yaml'"
   docker exec "$NODE" rm -rf /root/p07-10 /root/chart.bak
-  echo "## step 4d: load the images into the customer's registry and point the chart at it"
+  echo "## step 4e: load the images into the customer's registry and point the chart at it"
   load_images
   run <<'CMD'
 cat carried/images.lock | awk '{print $1, substr($2,1,19) "..."}'; grep -E '^  (catalog|redis):' images.values.yaml | cut -c1-110
@@ -514,10 +521,13 @@ smoke: { enabled: false }
 YAML
 }
 to() { helm upgrade --install shop "dist/$1/bookstore-product-$2.0.tgz" -n "$NS" -f db-only.yaml --wait --timeout 5m; }
-fresh_1_0() {
+wipe() {
   helm uninstall shop -n "$NS" --wait >/dev/null 2>&1
   kubectl -n "$NS" delete job --all >/dev/null 2>&1
   kubectl -n "$NS" delete pvc --all --timeout=120s >/dev/null 2>&1
+}
+fresh_1_0() {
+  wipe
   to 1.0-cumulative 1.0 >/dev/null || fail "install 1.0"
   psql_shop "INSERT INTO invoices (customer, amount) SELECT 'customer-'||g, (g % 97) + 0.99 FROM generate_series(1,1000) g" >/dev/null || fail "cannot insert rows"
 }
@@ -562,6 +572,12 @@ CMD
 to 1.1-cumulative 1.1 | grep -E '^STATUS'; to 1.2-gated 1.2 | grep -E '^STATUS'; money
 CMD
   check "through 1.1 the amounts survive" test "$(psql_shop 'SELECT sum(amount_cents) > 0 FROM invoices')" = t
+  echo '## step 10d, again: a fresh install of 1.2, then an upgrade of it'
+  wipe
+  run <<'CMD'
+to 1.2-gated 1.2 | grep -E '^(STATUS|REVISION)'; to 1.2-gated 1.2 | grep -E '^(STATUS|REVISION)'; psql_shop "SELECT 'schema changes: ' || string_agg(id, ' ' ORDER BY id) FROM schema_migrations"
+CMD
+  check "a fresh install of 1.2 can be upgraded" bash -c "helm history shop -n $NS -o json | jq -e '.[-1].revision == 2 and .[-1].status == \"deployed\"'"
 
   echo '## step 10e: fix B: 1.2 carries every earlier change, in order'
   fresh_1_0

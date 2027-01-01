@@ -20,6 +20,7 @@ the other. Run it only against machines and clusters you own.
 - [15.03](../15-day-to-day-production-ops/03-image-signing-and-provenance.md):
   signing with cosign
 - Docker, `curl`, `jq`, and a few GB of free disk
+- Go 1.26 or newer for "Rebuild it" only; the lab brings its own
 
 **You'll know after this:**
 
@@ -146,10 +147,11 @@ them as they stand. From the repository root:
 bash full-guide/examples/security-lab/labs/07-10.sh
 ```
 
-The product is the Bookstore chart of [07.01](01-packaging-helm.md), used
-unchanged as a dependency of a small chart that adds schema migrations, a
-smoke test and an optional `reports` worker. The program and the product are
-in [`examples/ship-to-customer/`][src], with two commands, `preflight` and
+The product is the Bookstore chart of [07.01](01-packaging-helm.md), used as a
+dependency of a small chart that adds schema migrations, a smoke test and an
+optional `reports` worker. The only change to the Bookstore chart is an
+optional `orders.extraEnv`. The program and the product are in
+[`examples/ship-to-customer/`][src], with two commands, `preflight` and
 `collect`. The chart templates, the release scripts and the kind
 configuration are long, so they are shown here in part or not at all. The
 module and the lab script hold them in full. The one manifest you apply with
@@ -171,31 +173,32 @@ you keep. Functions such as `verify_on_node`, `helm_install`, `preflight_run`,
 - A `registry:3` container plays the customer's registry, over plain HTTP.
 
 The output blocks come from the [recorded transcript][transcript] of one
-[run][run] on a GitHub-hosted runner with 4 vCPU and about 15 GiB of memory.
-The job took 13 minutes 42 seconds. The lab made its own clusters, so the
+[run][run] on a GitHub-hosted runner with 4 vCPU and about 16 GiB of memory.
+The job took 16 minutes 53 seconds. The lab made its own clusters, so the
 transcript's header line about the workflow's cluster ("0 nodes", no version)
 is blank: the versions above are the ones the script pins. A line `# ...`
-marks lines left out. IP addresses are masked as `x.x.x.x`.
+marks lines left out. The lab cuts long lines, so some end in the middle of a
+word. IP addresses are masked as `x.x.x.x`.
 
 The memory the containers used, first with the customer's cluster up:
 
 <!-- gate: output -->
 ```text
-p07-10-vendor-registry 15.01MiB / 15.33GiB
-p07-10-registry 27.64MiB / 15.33GiB
-p07-10-customer-control-plane 934.8MiB / 15.33GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=31
-full avg10=0.00 avg60=0.00 avg300=0.00 total=16
+p07-10-vendor-registry 15.38MiB / 15.61GiB
+p07-10-registry 27.04MiB / 15.61GiB
+p07-10-customer-control-plane 935.8MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=731
+full avg10=0.00 avg60=0.00 avg300=0.00 total=29
 ```
 
 and later with the vendor's rehearsal cluster up:
 
 <!-- gate: output -->
 ```text
-p07-10-vendor-control-plane 671.8MiB / 15.33GiB
-p07-10-vendor-registry 15.01MiB / 15.33GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=78
-full avg10=0.00 avg60=0.00 avg300=0.00 total=57
+p07-10-vendor-control-plane 671.9MiB / 15.61GiB
+p07-10-vendor-registry 15.38MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=738
+full avg10=0.00 avg60=0.00 avg300=0.00 total=36
 ```
 
 The two clusters were never up together. The first three numbers of each line
@@ -244,9 +247,9 @@ gofmt, vet and staticcheck: clean
 $ (cd "$SHIP" && go test -race -count=1 ./... 2>&1) | tee "$work/test.log"
 ?       bookstore.example/ship-to-customer/cmd/collect  [no test files]
 ?       bookstore.example/ship-to-customer/cmd/preflight    [no test files]
-ok      bookstore.example/ship-to-customer/internal/collect 1.703s
-ok      bookstore.example/ship-to-customer/internal/preflight   1.687s
-ok      bookstore.example/ship-to-customer/internal/release 2.065s
+ok      bookstore.example/ship-to-customer/internal/collect 1.967s
+ok      bookstore.example/ship-to-customer/internal/preflight   2.128s
+ok      bookstore.example/ship-to-customer/internal/release 2.561s
 # ...
 check: every test passes with the race detector: ok
 ```
@@ -294,10 +297,10 @@ test hook uses, is missing on purpose:
 <!-- gate: output -->
 ```text
 $ (cd "$SHIP" && IMAGES_FILE="$work/hand-images.txt" go test -count=1 -run ImageList ./internal/release/) | tee "$work/hand.log"
---- FAIL: TestImageListMatchesEveryRender (0.28s)
+--- FAIL: TestImageListMatchesEveryRender (0.41s)
     release_test.go:70: the chart renders busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028 and the list does not have it
 FAIL
-FAIL    bookstore.example/ship-to-customer/internal/release 0.282s
+FAIL    bookstore.example/ship-to-customer/internal/release 0.412s
 FAIL
 
 check: the hand-written list fails the release: ok
@@ -317,10 +320,10 @@ the fix removed:
 
 <!-- gate: output -->
 ```text
---- FAIL: TestChartSetsEverySettingTheProgramReads (0.05s)
+--- FAIL: TestChartSetsEverySettingTheProgramReads (0.08s)
     release_test.go:112: orders reads LOG_LEVEL and the chart does not set it
 FAIL
-FAIL    bookstore.example/ship-to-customer/internal/release 0.055s
+FAIL    bookstore.example/ship-to-customer/internal/release 0.081s
 FAIL
 
 check: the missing setting fails the release: ok
@@ -341,9 +344,9 @@ after it starts. Before:
 <!-- gate: output -->
 ```text
 default via x.x.x.x dev eth0 
-x.x.x.x dev veth45e35571 scope host 
-x.x.x.x dev vethfb69110e scope host 
-x.x.x.x dev veth092e73ee scope host 
+x.x.x.x dev vethcd9d280e scope host 
+x.x.x.x dev vethafaf32ca scope host 
+x.x.x.x dev veth4c95ea00 scope host 
 x.x.x.x/16 dev eth0 proto kernel scope link src x.x.x.x 
 ```
 
@@ -375,7 +378,7 @@ customer's operator has too:
 ```text
 $ kubectl get nodes
 NAME                            STATUS   ROLES           AGE   VERSION
-p07-10-customer-control-plane   Ready    control-plane   25s   v1.37.0
+p07-10-customer-control-plane   Ready    control-plane   26s   v1.37.0
 
 check: the API server is still reachable: ok
 ```
@@ -422,8 +425,8 @@ used. It needs the vendor's public key, which the customer received earlier by
 another route. A key that arrives inside the bundle proves nothing. The
 script checks, in order:
 
-1. the signature over `SHA256SUMS`, with the transparency log not consulted,
-   because an air-gapped customer cannot reach it;
+1. the signature over `SHA256SUMS`. The lab signs without a transparency log
+   entry, so the check is told not to expect one;
 2. every file against `SHA256SUMS`, and that no file is present but unlisted;
 3. that every blob of the image layout hashes to its name, and every digest in
    `images.lock` is there.
@@ -441,10 +444,13 @@ check: the bundle verifies on a node with no route out: ok
 The lab runs the check on the node that has no route out, so it cannot have
 reached for anything. The flags it uses to sign and verify without the log
 (`--tlog-upload=false`, `--insecure-ignore-tlog=true`) are reported as
-deprecated by cosign 3.1.7. Check [the current verification docs][cosign]
-before you copy them.
+deprecated by cosign 3.1.7. The replacements it names are `--rekor-threshold=0`
+for the verify flag, and for the sign flag a `--signing-config` file that lists
+no log service. If you do publish to a log, ship its trusted root to the
+customer and verify with `--trusted-root`. Check
+[the current verification docs][cosign] before you copy any of this.
 
-### Step 4b and 4c: a changed bundle
+### Step 4b to 4d: a changed bundle
 
 A deliberate change: one byte appended to the chart.
 
@@ -468,21 +474,36 @@ check: a rewritten checksum list is refused: ok
 
 The second refusal is the signature. The first was only the checksum.
 
-### Step 4d: load the customer's registry
+A file added beside the listed ones changes neither the list nor its
+signature. The lab adds one to `admin/`, which an administrator might apply as
+a whole directory, and gives it a name that starts like the list's own:
+
+<!-- gate: output -->
+```text
+$ docker exec $NODE cp /root/p07-10/bundle/admin/cluster-admin.yaml /root/p07-10/bundle/admin/SHA256SUMS-extra.yaml; verify_on_node
+signature: SHA256SUMS is signed with the vendor's key
+REFUSED: a file that SHA256SUMS does not list: ./admin/SHA256SUMS-extra.yaml
+
+check: an added file is refused: ok
+```
+
+The script leaves out only the list and its signature, by their exact paths.
+
+### Step 4e: load the customer's registry
 
 `load.sh` copies every image of the verified layout into the customer's
 registry and writes a values file that points each chart key at it, by digest:
 
 <!-- gate: output -->
 ```text
-catalog sha256:969e5f930422...
-storefront sha256:4ad9551335fe...
-orders sha256:ca167456f122...
-payments-worker sha256:f0cf6c90acb2...
+catalog sha256:5086bd1559fa...
+storefront sha256:9ef7f7c9c8bd...
+orders sha256:a3c8af9cf207...
+payments-worker sha256:362e3787c79a...
 postgres sha256:b95b87e93ceb...
 redis sha256:a7aad8255419...
 rabbitmq sha256:9cfb7e92ae7d...
-  catalog: { image: { repository: p07-10-registry:5000/bookstore/catalog, digest: "sha256:969e5f9304224e363c16
+  catalog: { image: { repository: p07-10-registry:5000/bookstore/catalog, digest: "sha256:5086bd1559fa6d9716f0
   redis: { image: { repository: p07-10-registry:5000/bookstore/redis, digest: "sha256:a7aad82554197a54c653388b
 ```
 
@@ -643,17 +664,20 @@ six questions:
 | Check | How it asks |
 |---|---|
 | `version` | Server version against the supported range, 1.35 to 1.37 |
-| `storageclass` | Is one StorageClass marked default? |
+| `storageclass` | Does every volume claim get a class: a default, or the one it names? |
 | `room` | Stated minimum against node allocatable and remaining quota |
-| `rights` | A SelfSubjectAccessReview per verb and rendered kind |
+| `rights` | A SelfSubjectAccessReview per verb and rendered kind, plus what Helm's wait reads |
 | `registry` | Is every digest of `images.lock` in the registry? |
 | `admission` | A server dry run of the Pod of every workload |
 
 Three design points carry the weight. It runs **every** check after one fails,
 because a customer who is told one problem a day stops answering. A check that
-could not run is a **failure**, never a pass. And it takes the kinds and
-rights from the rendered manifest, so a new kind in the chart cannot slip past
-a hand-written list: a kind preflight does not know fails the check.
+could not run is a **failure**, never a pass. And it takes the kinds
+from the rendered manifest, so a new kind in the chart cannot slip past a
+hand-written list: a kind preflight does not know fails the check. To the
+rights for those kinds it adds what Helm needs to store its release and to
+wait for it: Secrets, the ReplicaSets of each Deployment and a watch on hook
+Jobs.
 
 The dry run is the part a checklist cannot replace. With `dryRun=All` the
 request goes through every stage except storage, including admission, so Pod
@@ -684,7 +708,7 @@ FAIL storageclass  no default StorageClass, so the database volume would stay Pe
      to do:        mark one StorageClass default, or set bookstore.postgres.persistence.storageClassName
 FAIL room          need cpu=800m memory=1408Mi; quota team-budget has 512Mi requests.memory left
      to do:        raise the quota or add nodes, or choose a smaller size
-FAIL rights        the installer may not cronjobs: create,get,list,patch,update,delete; jobs: create,get,list,patch,update,delete
+FAIL rights        the installer may not cronjobs: create,get,list,patch,update,delete; jobs: create,get,list,patch,update,delete,watch
      to do:        ask a cluster administrator to add these to the installer's Role
 PASS registry      the registry has all 7 images by digest
 PASS admission     admission accepts the Pods of all 12 workloads (server dry run)
@@ -716,7 +740,7 @@ clusterrole.rbac.authorization.k8s.io/p07-10-installer-read unchanged
 PASS version       server v1.37.0, supported 1.35 to 1.37
 PASS storageclass  default StorageClass standard
 PASS room          need cpu=800m memory=1408Mi, and the nodes and quotas have it
-PASS rights        the installer has the rights for 10 resource types in p07-10-shop
+PASS rights        the installer has the rights for 11 resource types in p07-10-shop
 PASS registry      the registry has all 7 images by digest
 PASS admission     admission accepts the Pods of all 12 workloads (server dry run)
 
@@ -727,15 +751,17 @@ Asked for the `large` size, the same cluster is too small:
 
 <!-- gate: output -->
 ```text
-FAIL room          need cpu=7650m memory=7744Mi; schedulable nodes allocate cpu=4 memory=16077504Ki
+FAIL room          need cpu=7650m memory=7744Mi; schedulable nodes allocate cpu=4 memory=16365588Ki
      to do:        raise the quota or add nodes, or choose a smaller size
 ```
 
 Preflight has limits, and the customer should read them. `room` does not see
 what other namespaces already use, because listing every Pod of a cluster is
-more right than an installer should have. `registry` asks from the operator's
-machine, so it does not prove that a node can reach the registry. A pass means
-"nothing found", not "this will work".
+more right than an installer should have. It adds the nodes together, so it
+does not notice a Pod that is too large for every single node. `registry` asks
+from the operator's machine, so it does not prove that a node can reach the
+registry. It sends no login, and says so when a registry asks for one. A pass
+means "nothing found", not "this will work".
 
 ### Step 7: the install that hangs
 
@@ -751,9 +777,9 @@ Error: failed post-install: 1 error occurred:
 
 
 
-real    2m19.878s
-user    0m0.577s
-sys 0m0.076s
+real    2m15.793s
+user    0m0.893s
+sys 0m0.143s
 ```
 
 Preflight passed this bundle. It checked that the seven digests it was told
@@ -762,7 +788,7 @@ two minutes later, in a hook:
 
 <!-- gate: output -->
 ```text
-product-smoke-cbltc: Failed to pull image "busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028": failed to pull and unpack image "docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b
+product-smoke-6l8m2: Failed to pull image "busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028": failed to pull and unpack image "docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b
 NAME            STATUS   COMPLETIONS   DURATION   AGE
 product-smoke   Failed   0/1           101s       101s
 shop failed
@@ -796,9 +822,9 @@ NAMESPACE: p07-10-shop
 STATUS: deployed
 REVISION: 1
 
-real    0m35.451s
-user    0m0.558s
-sys 0m0.087s
+real    0m35.041s
+user    0m0.937s
+sys 0m0.153s
 ```
 
 Every Pod runs from the customer's registry, by digest:
@@ -806,21 +832,22 @@ Every Pod runs from the customer's registry, by digest:
 <!-- gate: output -->
 ```text
 NAME                               PHASE     IMAGE
-catalog-5cf8bc6b56-xkzpx           Running   p07-10-registry:5000/bookstore/catalog@sha256:969e5f930422...
-orders-8685c796ff-d8jm9            Running   p07-10-registry:5000/bookstore/orders@sha256:ca167456f122...
-payments-worker-7c979b79d7-77xf4   Running   p07-10-registry:5000/bookstore/payments-worker@sha256:f0cf6c90acb2...
+catalog-79cc8689bf-7jmff           Running   p07-10-registry:5000/bookstore/catalog@sha256:5086bd1559fa...
+orders-6787df77df-n5qsw            Running   p07-10-registry:5000/bookstore/orders@sha256:a3c8af9cf207...
+payments-worker-69d7c6c866-nx7t5   Running   p07-10-registry:5000/bookstore/payments-worker@sha256:362e3787c79a...
 postgres-0                         Running   p07-10-registry:5000/bookstore/postgres@sha256:b95b87e93ceb...
-rabbitmq-7f5d5f96-cx4wr            Running   p07-10-registry:5000/bookstore/rabbitmq@sha256:9cfb7e92ae7d...
-redis-746489644-vddmq              Running   p07-10-registry:5000/bookstore/redis@sha256:a7aad8255419...
-reports-7b8d88bf87-47mfl           Running   p07-10-registry:5000/bookstore/postgres@sha256:b95b87e93ceb...
-storefront-84bb8f44b-q79jj         Running   p07-10-registry:5000/bookstore/storefront@sha256:4ad9551335fe...
+rabbitmq-7f5d5f96-hk6mv            Running   p07-10-registry:5000/bookstore/rabbitmq@sha256:9cfb7e92ae7d...
+redis-746489644-drk2l              Running   p07-10-registry:5000/bookstore/redis@sha256:a7aad8255419...
+reports-7b8d88bf87-q57fp           Running   p07-10-registry:5000/bookstore/postgres@sha256:b95b87e93ceb...
+storefront-5884c87687-p9jjf        Running   p07-10-registry:5000/bookstore/storefront@sha256:9ef7f7c9c8bd...
 
 check: the release is deployed: ok
 check: every image comes from the customer's registry: ok
 ```
 
 The same installer, the same Role, no route out. The lab now inserts 1000 rows
-of invoices, which step 10 uses on the vendor's own cluster.
+of invoices, which the `reports` worker counts. Step 10 inserts the same rows
+into a fresh database on the vendor's own cluster.
 
 ### Step 8: the support bundle that leaks
 
@@ -839,7 +866,7 @@ in base64:
 <!-- gate: output -->
 ```text
 ./describe.txt:2
-./logs/reports-7b8d88bf87-47mfl.log:1
+./logs/reports-7b8d88bf87-q57fp.log:1
 ./objects.yaml:2
 in base64: 1
 ```
@@ -848,21 +875,23 @@ A search that also decodes base64 and gzip finds more:
 
 <!-- gate: output -->
 ```text
+  1 in dump/logs/reports-7b8d88bf87-q57fp.log
   2 in dump/describe.txt
-  1 in dump/logs/reports-7b8d88bf87-47mfl.log
   2 in dump/objects.yaml
   4 in dump/secrets.yaml
 marker found 9 times
 ```
 
-That is nine copies in a file the customer was about to email. Three places
+That is nine copies in a file the customer was about to email. Four places
 hold the password:
 
 1. **An environment variable**, which `describe` and `get -o yaml` print.
 2. **A log line**, which the program wrote.
-3. **Helm's release record**, a Secret.
+3. **The credentials Secret itself**, in base64, because the script runs
+   `kubectl get secret -o yaml`. That is the one copy the base64 search found.
+4. **Helm's release record**, a Secret.
 
-The third is the one people miss. Helm stores each release in a Secret in the
+The fourth is the one people miss. Helm stores each release in a Secret in the
 release's namespace, including the values ([storage backends][helmsec]). It is
 compressed and base64 encoded by Helm, and Kubernetes encodes it again, so a
 text search finds nothing:
@@ -884,7 +913,8 @@ NetworkPolicies, logs and the workload specs, and then:
 
 - **drops values**: Secrets and ConfigMaps appear by name and key only, Helm
   releases by name, revision and status, and workload specs lose commands,
-  arguments, annotations and literal `env` values;
+  arguments, probe and hook commands and probe headers, annotations and literal
+  `env` values;
 - **redacts**: it reads the namespace's Secrets to learn their sensitive
   values, then removes each, plain and in base64, from every file, plus the
   password in any `scheme://user:password@host` and after `password=`,
@@ -899,7 +929,7 @@ The same search over its output:
 
 <!-- gate: output -->
 ```text
-wrote 21 files, 13315 bytes compressed
+wrote 21 files, 13202 bytes compressed
 marker found 0 times
 
 check: no marker in support.tar.gz: ok
@@ -909,33 +939,33 @@ check: no marker in support.tar.gz: ok
 ```text
 # Support bundle: read this before you send it
 
-Taken from one namespace. No Secret value, ConfigMap value, command line or
-literal environment value is written. Text that matched a known secret or a
-password pattern reads REDACTED. Redaction by pattern can miss things: open
-the logs.
+Taken from one namespace. No Secret value, ConfigMap value, command line,
+probe header or literal environment value is written. Text that matched a
+known secret or a password pattern reads REDACTED. Redaction by pattern can
+miss things: open the logs.
 
 | file | bytes | redactions |
 |---|---|---|
 | version.txt | 8 | 0 |
 | nodes.txt | 151 | 0 |
 | storageclasses.txt | 56 | 0 |
-| events.txt | 21037 | 0 |
+| events.txt | 20605 | 0 |
 | secrets.txt | 129 | 0 |
 | helm-releases.txt | 40 | 0 |
 | configmaps.txt | 169 | 0 |
 | quotas.txt | 0 | 0 |
 | volumeclaims.txt | 28 | 0 |
-| workloads.yaml | 16023 | 0 |
+| workloads.yaml | 15825 | 0 |
 | networkpolicies.yaml | 4149 | 0 |
-| pods.txt | 633 | 0 |
-| logs/catalog-5cf8bc6b56-xkzpx_catalog.log | 1103 | 0 |
-| logs/orders-8685c796ff-d8jm9_orders.log | 964 | 0 |
-| logs/payments-worker-7c979b79d7-77xf4_payments-worker.log | 387 | 0 |
+| pods.txt | 634 | 0 |
+| logs/catalog-79cc8689bf-7jmff_catalog.log | 1103 | 0 |
+| logs/orders-6787df77df-n5qsw_orders.log | 964 | 0 |
+| logs/payments-worker-69d7c6c866-nx7t5_payments-worker.log | 386 | 0 |
 | logs/postgres-0_postgres.log | 3446 | 0 |
-| logs/rabbitmq-7f5d5f96-cx4wr_rabbitmq.log | 21802 | 0 |
-| logs/redis-746489644-vddmq_redis.log | 488 | 0 |
-| logs/reports-7b8d88bf87-47mfl_reports.log | 501 | 1 |
-| logs/storefront-84bb8f44b-q79jj_storefront.log | 675 | 0 |
+| logs/rabbitmq-7f5d5f96-hk6mv_rabbitmq.log | 21804 | 0 |
+| logs/redis-746489644-drk2l_redis.log | 488 | 0 |
+| logs/reports-7b8d88bf87-q57fp_reports.log | 501 | 1 |
+| logs/storefront-5884c87687-p9jjf_storefront.log | 675 | 0 |
 ```
 
 The one redaction is the `reports` log line. Here it is, with the entry for
@@ -950,17 +980,18 @@ release=shop revision=1 status=deployed
     value: (dropped)
 ```
 
-The marker count of zero is also a unit test over fake Secrets, a release
-record and a log, so a change to the collector that lets a value through fails
-the build. Keep that test. Redaction by pattern only knows the shapes it was
-told, and the index says so: the program cannot promise that a log holds
-nothing private, such as a customer name your program logs on every request.
-The better fix is in the product: do not log secrets and do not put them in
-literal environment values.
+The marker count of zero is also a unit test over fake objects and logs. It
+plants a second marker that is in no Secret, so that the redactor cannot hide
+a mistake in the dropping. It covers the places listed above, and a change
+that lets one of those through fails the build. Keep that test. Redaction by
+pattern only knows the shapes it was told, and the index says so: the program
+cannot promise that a log holds nothing private, such as a customer name your
+program logs on every request. The better fix is in the product: do not log
+secrets and do not put them in literal environment values.
 
 Note that `collect` reads Secrets to remove them. A customer may refuse that
-right for a support tool, and then the redaction has nothing to learn from
-except the patterns.
+right to a support tool. `collect` then stops and writes nothing, because
+patterns alone would miss too much.
 
 ### Step 9: diagnose from the bundle alone
 
@@ -972,7 +1003,7 @@ searches it for the marker, and you may use nothing but the bundle.
 <!-- gate: output -->
 ```text
 resourcequota/team-budget created
-pod "orders-8685c796ff-d8jm9" deleted from p07-10-shop namespace
+pod "orders-6787df77df-n5qsw" deleted from p07-10-shop namespace
 # ...
 check: no marker in break1.tar.gz: ok
 ```
@@ -985,7 +1016,7 @@ for the ReplicaSet:
 <!-- gate: output -->
 ```text
 orders pods listed: 0
-Warning FailedCreate ReplicaSet/orders-8685c796ff x1: Error creating: pods "orders-8685c796ff-2q5gh" is forbidden: exceeded quota: team-budget, requested: requests.memory=64Mi, used: requests.memory=800Mi, limited: requests.memory=600Mi
+Warning FailedCreate ReplicaSet/orders-6787df77df x1: Error creating: pods "orders-6787df77df-2x4r5" is forbidden: exceeded quota: team-budget, requested: requests.memory=64Mi, used: requests.memory=800Mi, limited: requests.memory=600Mi
 team-budget requests.memory used=736Mi hard=600Mi
 
 check: the bundle names the quota: ok
@@ -1010,7 +1041,7 @@ wrong and what the customer should do, from the files named.
 ```text
 check: no marker in break2.tar.gz: ok
 # ...
-reports-7b8d88bf87-47mfl phase=Running Ready=False(ContainersNotReady: containers with unready status: [reports]) ContainersReady=False(ContainersNotReady: containers with unready status: [reports])
+reports-7b8d88bf87-q57fp phase=Running Ready=False(ContainersNotReady: containers with unready status: [reports]) ContainersReady=False(ContainersNotReady: containers with unready status: [reports])
   reports ready=false restarts=0 running
 psql: error: connection to server at "postgres.p07-10-shop.svc.cluster.local" (x.x.x.x), port 5432 failed: FATAL:  password authentication failed for user "bookstore"
 reports: query failed
@@ -1036,8 +1067,8 @@ bundle showed all of this and not the password.
 check: no marker in break3.tar.gz: ok
 # ...
   orders ready=false restarts=0 waiting=ErrImagePull rpc error: code = NotFound desc = failed to pull and unpack image "p07-10-registry:5000/bookstore/orders@sha256:0000000000000000000000000000000000000000000000000000000000000000"
-Normal BackOff Pod/orders-57898d57d8-lcctm x2: Back-off pulling image "p07-10-registry:5000/bookstore/orders@sha256:0000000000000000000000000000000000000000000000000000000000000000"
-Warning Failed Pod/orders-57898d57d8-lcctm x2: Error: ErrImagePull
+Normal BackOff Pod/orders-785578f94-tqzz7 x2: Back-off pulling image "p07-10-registry:5000/bookstore/orders@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+Warning Failed Pod/orders-785578f94-tqzz7 x2: Error: ErrImagePull
 
 check: the bundle shows the image the registry does not have: ok
 ```
@@ -1070,8 +1101,9 @@ The migration hook records each applied file in a `schema_migrations` table
 and applies each missing one in a transaction with its record, so a failure
 leaves no half step.
 
-**10b, deliberate: a 1.2 package that carries only its own change.** Its
-migration begins with `ADD COLUMN IF NOT EXISTS amount_cents`, which a fresh
+**10b, deliberate: a 1.2 package without 1.1's change.** It carries two files,
+the first release's schema (001) and its own change (003). The migration of 003
+begins with `ADD COLUMN IF NOT EXISTS amount_cents`, which a fresh
 install needs, and that line is what makes the damage silent: on a 1.0
 database the column appears, full of zeros, and the next line drops `amount`.
 
@@ -1115,12 +1147,15 @@ which releases cannot be rolled back.
 
 **10d, fix A: refuse, and name the version to stop at.** The 1.2 package
 carries the same two files and a `pre-upgrade` hook that looks for change
-`002`. A pre-upgrade hook runs before Helm changes anything. The heart of it:
+`002`. A database that already has `003` is past the step, for example after a
+fresh install of 1.2, so the hook lets that one through too. A pre-upgrade hook
+runs before Helm changes anything. The heart of it:
 
 ```sh
 have=$(psql -v ON_ERROR_STOP=1 -Atc \
-  "SELECT count(*) FROM schema_migrations WHERE id LIKE '002-%'")
-if [ "$have" != 1 ]; then
+  "SELECT count(*) FROM schema_migrations
+   WHERE id LIKE '002-%' OR id LIKE '003-%'")
+if [ "$have" = 0 ]; then
   echo "upgrade refused: this database has no schema change 002."
   exit 1
 fi
@@ -1159,6 +1194,20 @@ rows=1000 sum(amount_cents)=4801500
 schema changes: 001-invoices 002-amount-cents 003-drop-amount
 
 check: through 1.1 the amounts survive: ok
+```
+
+A gate must also let its own release through. Here 1.2 is installed on an empty
+database, which never records `002`, and then upgraded with the same package:
+
+<!-- gate: output -->
+```text
+STATUS: deployed
+REVISION: 1
+STATUS: deployed
+REVISION: 2
+schema changes: 001-invoices 003-drop-amount
+
+check: a fresh install of 1.2 can be upgraded: ok
 ```
 
 **10e, fix B: every release carries all earlier changes in order.** The 1.2
@@ -1298,11 +1347,12 @@ Placeholders, not captured output.
 ```bash
 # Vendor: run the release checks, then build
 go test ./internal/release/
-cosign sign-blob --key <KEY> --bundle SHA256SUMS.sigstore.json SHA256SUMS
+cosign sign-blob --key <KEY> --signing-config <NO-LOG.json> \
+  --bundle SHA256SUMS.sigstore.json SHA256SUMS
 
 # Customer: check before use, with a key received separately
 cosign verify-blob --key <VENDOR.PUB> --bundle SHA256SUMS.sigstore.json \
-  SHA256SUMS
+  --rekor-threshold=0 SHA256SUMS
 sha256sum -c SHA256SUMS
 
 # Installer, with the namespaced kubeconfig
@@ -1311,8 +1361,8 @@ preflight -kubeconfig <K> -namespace <NS> -manifest rendered.yaml \
 collect -kubeconfig <K> -namespace <NS> -out support.tar.gz
 ```
 
-An air-gapped customer cannot reach a transparency log, so their verify step
-needs the offline option of your cosign version, as in step 4.
+`<NO-LOG.json>` is a signing config with no log service, made once with
+`cosign signing-config create --out <NO-LOG.json>`.
 
 Release checklist:
 
@@ -1410,7 +1460,8 @@ in the customer's registry. Acceptance checks, in
 - the init containers are checked too, and the other preflight tests still
   pass.
 
-Work on a copy of the module. From the repository root:
+Work on a copy of the module. This runs on your machine, so you need Go 1.26 or
+newer. From the repository root:
 
 ```bash
 cp -R full-guide/examples/ship-to-customer ~/rebuild-07-10
@@ -1443,7 +1494,7 @@ so there is no output block for it.
 [pyd]: https://pydantic.dev/articles/some-customers-cant-use-your-cloud
 [src]: ../examples/ship-to-customer/README.md
 [transcript]: ../examples/security-lab/evidence/07-10.txt
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53183218579
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53201552040
 [admin]: ../examples/ship-to-customer/admin/cluster-admin.yaml
 [simple]: ../examples/ship-to-customer/simple-collect.sh
 [collect]: ../examples/ship-to-customer/internal/collect/collect.go

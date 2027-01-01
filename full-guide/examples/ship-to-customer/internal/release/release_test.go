@@ -134,6 +134,26 @@ func env(k, d string) string { return os.Getenv(k) + d }`
 	}
 }
 
+// The init containers are pulled too, so they belong in the list.
+func TestImagesIncludesInitContainers(t *testing.T) {
+	objs, err := Parse([]byte(`
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web}
+spec:
+  template:
+    spec:
+      initContainers: [{name: init, image: only-init}]
+      containers: [{name: web, image: web}]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := Images(objs), []string{"only-init", "web"}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
 func TestNormalize(t *testing.T) {
 	for in, want := range map[string]string{
 		"docker.io/library/redis@sha256:ab": "redis@sha256:ab",

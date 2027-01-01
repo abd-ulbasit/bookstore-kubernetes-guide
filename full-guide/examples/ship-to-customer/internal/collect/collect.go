@@ -187,14 +187,39 @@ func Collect(ctx context.Context, c kubernetes.Interface, ns string, logs Logs, 
 	return &Bundle{Files: w.files}, nil
 }
 
+// dropHandler hides what a probe or a lifecycle hook runs or sends.
+func dropHandler(exec *corev1.ExecAction, get *corev1.HTTPGetAction) {
+	if exec != nil {
+		exec.Command = []string{"(dropped)"}
+	}
+	if get != nil {
+		for i := range get.HTTPHeaders {
+			get.HTTPHeaders[i].Value = "(dropped)"
+		}
+	}
+}
+
 // workloads writes the specs without the places where values hide: env
-// values, commands, arguments and annotations. Names and references stay.
+// values, commands, arguments, probe and hook commands and headers, and
+// annotations. Names and references stay.
 func workloads(ctx context.Context, c kubernetes.Interface, ns string) ([]byte, error) {
 	var out []byte
 	add := func(kind, name string, replicas any, spec corev1.PodSpec, status any) error {
 		for _, list := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
 			for i := range list {
 				list[i].Command, list[i].Args = nil, nil
+				for _, p := range []*corev1.Probe{list[i].ReadinessProbe, list[i].LivenessProbe, list[i].StartupProbe} {
+					if p != nil {
+						dropHandler(p.Exec, p.HTTPGet)
+					}
+				}
+				if l := list[i].Lifecycle; l != nil {
+					for _, h := range []*corev1.LifecycleHandler{l.PostStart, l.PreStop} {
+						if h != nil {
+							dropHandler(h.Exec, h.HTTPGet)
+						}
+					}
+				}
 				for j := range list[i].Env {
 					if list[i].Env[j].Value != "" {
 						list[i].Env[j].Value = "(dropped)"
@@ -276,10 +301,10 @@ func (w *writer) note(name, why string) {
 
 func (w *writer) index() {
 	w.files["INDEX.md"] = []byte("# Support bundle: read this before you send it\n\n" +
-		"Taken from one namespace. No Secret value, ConfigMap value, command line or\n" +
-		"literal environment value is written. Text that matched a known secret or a\n" +
-		"password pattern reads REDACTED. Redaction by pattern can miss things: open\n" +
-		"the logs.\n\n| file | bytes | redactions |\n|---|---|---|\n" + strings.Join(w.idx, "\n") + "\n")
+		"Taken from one namespace. No Secret value, ConfigMap value, command line,\n" +
+		"probe header or literal environment value is written. Text that matched a\n" +
+		"known secret or a password pattern reads REDACTED. Redaction by pattern can\n" +
+		"miss things: open the logs.\n\n| file | bytes | redactions |\n|---|---|---|\n" + strings.Join(w.idx, "\n") + "\n")
 }
 
 func keys[V any](m map[string]V) []string {

@@ -16,6 +16,13 @@ import (
 
 const marker = "Zq7-marker-PASSWORD-91xk"
 
+// plain is in no Secret, so the redactor cannot learn it: only dropping the
+// places where it sits keeps it out.
+const plain = "Kp3-plain-LITERAL-55qz"
+
+// Passwords in URLs that no Secret holds: only the pattern can remove them.
+var urlPasswords = []string{"urlpw-only-pattern-31", "emptyuser-pw-77", "ss-tail-88"}
+
 func gz(s string) []byte {
 	var b bytes.Buffer
 	w := gzip.NewWriter(&b)
@@ -44,10 +51,25 @@ func cluster() *fake.Clientset {
 	meta := func(name string) metav1.ObjectMeta {
 		return metav1.ObjectMeta{Name: name, Namespace: "shop", Annotations: map[string]string{"note": marker}}
 	}
+	exec := func() *corev1.ExecAction { return &corev1.ExecAction{Command: []string{"redis-cli", "-a", plain}} }
+	get := func() *corev1.HTTPGetAction {
+		return &corev1.HTTPGetAction{HTTPHeaders: []corev1.HTTPHeader{{Name: "Authorization", Value: "Bearer " + plain}}}
+	}
 	pod := corev1.PodSpec{Containers: []corev1.Container{{
 		Name: "reports", Image: "postgres",
-		Env:     []corev1.EnvVar{{Name: "REPORT_DSN", Value: "postgres://u:" + marker + "@db/x"}},
-		Command: []string{"sh", "-c", "psql postgres://u:" + marker + "@db/x"},
+		Env: []corev1.EnvVar{
+			{Name: "REPORT_DSN", Value: "postgres://u:" + marker + "@db/x"},
+			{Name: "LICENCE", Value: plain},
+		},
+		Command:        []string{"sh", "-c", "psql postgres://u:" + marker + "@db/x", plain},
+		Args:           []string{plain},
+		ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{Exec: exec()}},
+		LivenessProbe:  &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: get()}},
+		StartupProbe:   &corev1.Probe{ProbeHandler: corev1.ProbeHandler{Exec: exec()}},
+		Lifecycle: &corev1.Lifecycle{
+			PostStart: &corev1.LifecycleHandler{Exec: exec()},
+			PreStop:   &corev1.LifecycleHandler{HTTPGet: get()},
+		},
 	}}}
 	return fake.NewClientset(
 		&appsv1.Deployment{ObjectMeta: meta("reports"), Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: pod}}},
@@ -59,7 +81,7 @@ func cluster() *fake.Clientset {
 			Type: "helm.sh/release.v1",
 			Data: map[string][]byte{"release": []byte(base64.StdEncoding.EncodeToString(gz(marker)))},
 		},
-		&corev1.ConfigMap{ObjectMeta: meta("cfg"), Data: map[string]string{"URL": "x://u:" + marker + "@h"}},
+		&corev1.ConfigMap{ObjectMeta: meta("cfg"), Data: map[string]string{"URL": "x://u:" + marker + "@h", "KEY": plain}},
 		&corev1.Event{ObjectMeta: meta("e1"), Type: "Warning", Reason: "Failed",
 			Message: "auth failed with " + marker, InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "reports-1"}},
 	)
@@ -70,7 +92,10 @@ func TestBundleHoldsNoSecret(t *testing.T) {
 	logs := func(context.Context, string, string, string, bool) ([]byte, error) {
 		return []byte("connecting to postgres://bookstore:" + marker + "@postgres:5432/bookstore\n" +
 			"token " + base64.StdEncoding.EncodeToString([]byte(marker)) + "\n" +
-			"password=hunter2-not-in-any-secret\n"), nil
+			"password=hunter2-not-in-any-secret\n" +
+			"db postgres://u:" + urlPasswords[0] + "@db/x\n" +
+			"cache redis://:" + urlPasswords[1] + "@redis:6379\n" +
+			"db postgres://u:p@" + urlPasswords[2] + "@db/x\n"), nil
 	}
 	b, err := Collect(context.Background(), cluster(), "shop", logs, Limits{})
 	if err != nil {
@@ -83,6 +108,14 @@ func TestBundleHoldsNoSecret(t *testing.T) {
 		if bytes.Contains(data, []byte("hunter2")) {
 			t.Errorf("%s: a password= value that no Secret holds was not redacted", name)
 		}
+		if n := Count(data, plain); n != 0 {
+			t.Errorf("%s holds a literal that should have been dropped %d times:\n%s", name, n, data)
+		}
+		for _, pw := range urlPasswords {
+			if Count(data, pw) != 0 {
+				t.Errorf("%s holds the URL password %q:\n%s", name, pw, data)
+			}
+		}
 	}
 	for _, want := range []string{"INDEX.md", "workloads.yaml", "events.txt", "secrets.txt", "helm-releases.txt", "logs/reports-1_reports.log"} {
 		if _, ok := b.Files[want]; !ok {
@@ -94,6 +127,39 @@ func TestBundleHoldsNoSecret(t *testing.T) {
 	}
 	if !strings.Contains(string(b.Files["helm-releases.txt"]), "deployed") {
 		t.Error("the release status is missing")
+	}
+}
+
+// A log is redacted before it is cut. Cut first, and the half of a secret that
+// is left matches nothing. The restarted container covers the previous log too.
+func TestCutLeavesNoHalfSecret(t *testing.T) {
+	c := cluster()
+	pods := c.CoreV1().Pods("shop")
+	p, err := pods.Get(context.Background(), "reports-1", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "reports", RestartCount: 1}}
+	if _, err := pods.UpdateStatus(context.Background(), p, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	const tail = " end\n"
+	logs := func(context.Context, string, string, string, bool) ([]byte, error) {
+		return []byte(strings.Repeat("x", 200) + " " + marker + tail), nil
+	}
+	half := len(marker) / 2
+	b, err := Collect(context.Background(), c, "shop", logs, Limits{PerLog: half + len(tail)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"logs/reports-1_reports.log", "logs/reports-1_reports.previous.log"} {
+		data, ok := b.Files[name]
+		if !ok {
+			t.Fatalf("no %s in the bundle", name)
+		}
+		if bytes.Contains(data, []byte(marker[len(marker)-half:])) {
+			t.Errorf("%s holds half of the secret: %q", name, data)
+		}
 	}
 }
 

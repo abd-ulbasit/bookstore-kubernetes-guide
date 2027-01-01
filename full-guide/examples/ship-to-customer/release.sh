@@ -23,7 +23,8 @@ case $mode in
     done ;;
   gated|naive)
     cp "$here"/releases/1.0/migrations/*.sql "$here/releases/$version"/migrations/*.sql "$chart/files/migrations/"
-    [ "$mode" = gated ] && cp "$here/releases/$version/requires" "$here/releases/$version/stop-at" "$chart/files/" ;;
+    [ "$mode" = gated ] && cp "$here/releases/$version/requires" "$here/releases/$version/stop-at" \
+      "$here/releases/$version/provides" "$chart/files/" ;;
   *) echo "unknown mode $mode" >&2; exit 2 ;;
 esac
 helm dependency build "$chart" >/dev/null

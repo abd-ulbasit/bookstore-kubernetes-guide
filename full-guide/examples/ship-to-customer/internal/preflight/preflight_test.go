@@ -2,6 +2,7 @@ package preflight
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -37,6 +38,14 @@ metadata: {name: migrate, namespace: shop}
 spec:
   template:
     spec: {containers: [{name: m, image: "reg.customer:5000/bookstore/web@sha256:aa"}]}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: db, namespace: shop}
+spec:
+  volumeClaimTemplates: [{metadata: {name: data}}]
+  template:
+    spec: {containers: [{name: db, image: "reg.customer:5000/bookstore/web@sha256:aa"}]}
 `
 
 func input(t *testing.T, registry string) Input {
@@ -108,9 +117,7 @@ func TestAllProblemsInOneRun(t *testing.T) {
 }
 
 func TestCleanCluster(t *testing.T) {
-	sc := &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "standard",
-		Annotations: map[string]string{"storageclass.kubernetes.io/is-default-class": "true"}}}
-	c := client("36", func(_, _ string) bool { return true }, node("4", "8Gi"), sc)
+	c := client("36", func(_, _ string) bool { return true }, node("4", "8Gi"), defaultClass("standard"))
 	if got := failed(Run(context.Background(), c, input(t, registry(t)))); len(got) != 0 {
 		t.Fatalf("failed checks %v", got)
 	}
@@ -176,4 +183,118 @@ spec:
 		}
 	}
 	t.Fatal("no dry run of a Pod")
+}
+
+func defaultClass(name string) *storagev1.StorageClass {
+	return &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: name,
+		Annotations: map[string]string{"storageclass.kubernetes.io/is-default-class": "true"}}}
+}
+
+func result(t *testing.T, rs []Result, check string) Result {
+	t.Helper()
+	for _, r := range rs {
+		if r.Check == check {
+			return r
+		}
+	}
+	t.Fatalf("no check named %s", check)
+	return Result{}
+}
+
+func allowAll(_, _ string) bool { return true }
+
+// Each of these is one way for a check to pass when it must not.
+func TestEachFailureIsSeen(t *testing.T) {
+	forbidden := func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("forbidden")
+	}
+	unknown, err := release.Parse([]byte("apiVersion: v1\nkind: Widget\nmetadata: {name: w}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quota := &corev1.ResourceQuota{ObjectMeta: metav1.ObjectMeta{Name: "q", Namespace: "shop"}, Status: corev1.ResourceQuotaStatus{
+		Hard: corev1.ResourceList{"memory": resource.MustParse("512Mi")}}}
+	for _, tc := range []struct {
+		name, check string
+		allow       func(verb, res string) bool
+		objs        []runtime.Object
+		change      func(*fake.Clientset, *Input)
+	}{
+		{name: "admission refuses", check: "admission",
+			change: func(c *fake.Clientset, _ *Input) { c.PrependReactor("create", "pods", forbidden) }},
+		{name: "nodes cannot be listed", check: "room",
+			change: func(c *fake.Clientset, _ *Input) { c.PrependReactor("list", "nodes", forbidden) }},
+		{name: "unknown kind", check: "rights",
+			change: func(_ *fake.Clientset, in *Input) { in.Objects = append(in.Objects, unknown...) }},
+		{name: "node too small", check: "room",
+			change: func(_ *fake.Clientset, in *Input) { in.Need.Memory = resource.MustParse("16Gi") }},
+		{name: "quota under the alias memory", check: "room", objs: []runtime.Object{quota}},
+		{name: "no replicasets", check: "rights",
+			allow: func(_, res string) bool { return res != "replicasets" }},
+		{name: "no watch on jobs", check: "rights",
+			allow: func(verb, res string) bool { return res != "jobs" || verb != "watch" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			allow := tc.allow
+			if allow == nil {
+				allow = allowAll
+			}
+			c := client("36", allow, append([]runtime.Object{node("4", "8Gi"), defaultClass("standard")}, tc.objs...)...)
+			in := input(t, registry(t))
+			if tc.change != nil {
+				tc.change(c, &in)
+			}
+			if r := result(t, Run(context.Background(), c, in), tc.check); r.OK {
+				t.Fatalf("%s passed: %s", tc.check, r.Detail)
+			}
+		})
+	}
+}
+
+// A claim that names its class needs that class, and no default.
+func TestNamedStorageClass(t *testing.T) {
+	for class, ok := range map[string]bool{"fast": true, "absent": false} {
+		in := input(t, "")
+		for i := range in.Objects {
+			if len(in.Objects[i].ClaimClasses) > 0 {
+				in.Objects[i].ClaimClasses = []*string{&class}
+			}
+		}
+		c := client("36", allowAll, &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "fast"}})
+		if r := result(t, Run(context.Background(), c, in), "storageclass"); r.OK != ok {
+			t.Errorf("class %s: OK=%t, want %t (%s)", class, r.OK, ok, r.Detail)
+		}
+	}
+}
+
+func TestParseReadsTheClaimedClass(t *testing.T) {
+	objs, err := release.Parse([]byte(`
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: db}
+spec:
+  volumeClaimTemplates:
+    - {metadata: {name: a}, spec: {storageClassName: fast}}
+    - {metadata: {name: b}, spec: {}}
+  template:
+    spec: {containers: [{name: db, image: x}]}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := objs[0].ClaimClasses
+	if len(got) != 2 || got[0] == nil || *got[0] != "fast" || got[1] != nil {
+		t.Fatalf("classes %v", got)
+	}
+}
+
+func TestRegistryThatWantsALogin(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(s.Close)
+	r := result(t, Run(context.Background(), client("36", allowAll), input(t, s.URL)), "registry")
+	if r.OK || !strings.Contains(r.Detail, "login") {
+		t.Fatalf("OK=%t detail=%q", r.OK, r.Detail)
+	}
 }

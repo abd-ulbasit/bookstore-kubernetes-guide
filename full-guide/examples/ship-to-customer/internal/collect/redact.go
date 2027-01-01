@@ -16,8 +16,9 @@ import (
 const mask = "REDACTED"
 
 var (
-	// The password in scheme://user:password@host.
-	inURL = regexp.MustCompile(`(://[^/\s:@"']+:)[^@\s"']+(@)`)
+	// The password in scheme://user:password@host. The user may be empty, and
+	// the password may hold an @, so the match runs to the last one.
+	inURL = regexp.MustCompile(`(://[^/\s:@"']*:)[^\s/"']+(@)`)
 	// password=..., token: ..., and the like.
 	assigned = regexp.MustCompile(`(?i)((?:password|passwd|secret|token|api[_-]?key)["']?[ \t]*[=:][ \t]*["']?)[^\s"',}]+`)
 	// A key whose value is worth hiding. A user name or database name is not:

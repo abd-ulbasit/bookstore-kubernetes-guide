@@ -82,18 +82,47 @@ func checkVersion(_ context.Context, c kubernetes.Interface, in Input) (string, 
 	return detail, "", nil
 }
 
-func checkStorageClass(ctx context.Context, c kubernetes.Interface, _ Input) (string, string, error) {
+func checkStorageClass(ctx context.Context, c kubernetes.Interface, in Input) (string, string, error) {
 	list, err := c.StorageV1().StorageClasses().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return "", "", err
 	}
+	var have []string
+	def := ""
 	for _, s := range list.Items {
-		if s.Annotations["storageclass.kubernetes.io/is-default-class"] == "true" {
-			return "default StorageClass " + s.Name, "", nil
+		have = append(have, s.Name)
+		if def == "" && s.Annotations["storageclass.kubernetes.io/is-default-class"] == "true" {
+			def = s.Name
 		}
 	}
-	return "no default StorageClass, so the database volume would stay Pending",
-		"mark one StorageClass default, or set bookstore.postgres.persistence.storageClassName", nil
+	// A claim with no class needs a default. A named class has to exist. An
+	// empty name asks for no class at all.
+	needDefault := false
+	var named []string
+	for _, o := range in.Objects {
+		for _, class := range o.ClaimClasses {
+			switch {
+			case class == nil:
+				needDefault = true
+			case *class != "":
+				named = append(named, *class)
+			}
+		}
+	}
+	for _, name := range named {
+		if !slices.Contains(have, name) {
+			return "no StorageClass named " + name + ", so the database volume would stay Pending",
+				"create it, or set bookstore.postgres.persistence.storageClassName to one that exists", nil
+		}
+	}
+	switch {
+	case needDefault && def == "":
+		return "no default StorageClass, so the database volume would stay Pending",
+			"mark one StorageClass default, or set bookstore.postgres.persistence.storageClassName", nil
+	case needDefault:
+		return "default StorageClass " + def, "", nil
+	}
+	return "no volume claim needs a default StorageClass, and each named class exists", "", nil
 }
 
 // checkRoom compares the stated minimum with what the nodes can allocate and
@@ -123,7 +152,8 @@ func checkRoom(ctx context.Context, c kubernetes.Interface, in Input) (string, s
 		return "", "", err
 	}
 	for _, q := range quotas.Items {
-		for name, want := range map[corev1.ResourceName]string{"requests.cpu": "cpu", "requests.memory": "memory"} {
+		// "cpu" and "memory" in a quota mean the same as the requests. names.
+		for name, want := range map[corev1.ResourceName]string{"requests.cpu": "cpu", "requests.memory": "memory", "cpu": "cpu", "memory": "memory"} {
 			hard, ok := q.Status.Hard[name]
 			if !ok {
 				continue
@@ -154,9 +184,9 @@ var resources = map[string]string{
 	"NetworkPolicy": "networkpolicies",
 }
 
-// checkRights asks for every right the install needs, taken from what the
-// release renders, so the list cannot go stale. Helm also keeps its release
-// record in a Secret, and the dry run of admission creates Pods.
+// checkRights asks about the kinds the release renders, plus what Helm needs to
+// store its release (a Secret) and to wait (ReplicaSets of a Deployment, a
+// watch on hook Jobs). The dry run of admission creates Pods.
 func checkRights(ctx context.Context, c kubernetes.Interface, in Input) (string, string, error) {
 	need := map[string]string{"secrets": "", "pods": ""}
 	for _, o := range in.Objects {
@@ -169,12 +199,20 @@ func checkRights(ctx context.Context, c kubernetes.Interface, in Input) (string,
 			group = ""
 		}
 		need[r] = group
+		if o.Kind == "Deployment" {
+			need["replicasets"] = "apps"
+		}
 	}
 	var missing []string
 	for res, group := range need {
 		verbs := []string{"create", "get", "list", "patch", "update", "delete"}
-		if res == "pods" {
+		switch res {
+		case "pods":
 			verbs = []string{"create", "get", "list", "watch"}
+		case "replicasets":
+			verbs = []string{"get", "list"}
+		case "jobs":
+			verbs = append(verbs, "watch")
 		}
 		var no []string
 		for _, verb := range verbs {
@@ -207,6 +245,7 @@ func checkRights(ctx context.Context, c kubernetes.Interface, in Input) (string,
 func checkRegistry(ctx context.Context, _ kubernetes.Interface, in Input) (string, string, error) {
 	client := &http.Client{Timeout: 10 * time.Second}
 	var missing []string
+	login := 0
 	for _, img := range in.Images {
 		req, err := http.NewRequestWithContext(ctx, http.MethodHead, fmt.Sprintf("%s/v2/%s/manifests/%s", in.Registry, img.Repository, img.Digest), nil)
 		if err != nil {
@@ -219,9 +258,17 @@ func checkRegistry(ctx context.Context, _ kubernetes.Interface, in Input) (strin
 			return "the registry does not answer: " + err.Error(), "check the registry address and that it is running", nil
 		}
 		res.Body.Close()
-		if res.StatusCode != http.StatusOK {
+		switch res.StatusCode {
+		case http.StatusOK:
+		case http.StatusUnauthorized, http.StatusForbidden:
+			login = res.StatusCode
+		default:
 			missing = append(missing, fmt.Sprintf("%s (HTTP %d)", img.Repository, res.StatusCode))
 		}
+	}
+	if login != 0 {
+		return fmt.Sprintf("the registry asks for a login (HTTP %d), which this check does not send", login),
+			"check by hand with oras resolve", nil
 	}
 	if len(missing) > 0 {
 		return "not in the registry: " + strings.Join(missing, ", "), "load the bundle into the registry again", nil

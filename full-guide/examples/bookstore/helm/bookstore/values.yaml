@@ -311,6 +311,8 @@ orders:
   enabled: true
   replicaCount: 2
   revisionHistoryLimit: 5
+  # Extra environment variables for the orders container, as Pod env entries.
+  # extraEnv: []
   image:
     repository: bookstore/orders
     tag: dev

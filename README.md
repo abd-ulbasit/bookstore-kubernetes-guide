@@ -31,7 +31,7 @@ chapter follows are in [`docs/security-first-authoring.md`](docs/security-first-
 and the targets are Kubernetes 1.37 and kind v0.33.0.
 
 **Done.** Parts 00 to 15 and Part 18 are rewritten and enforced, and so are
-the eight chapters of Part 19 and the eight of Part 20: 200 chapters, from
+the eight chapters of Part 19 and the eight of Part 20: 201 chapters, from
 [00.01 Why Kubernetes](full-guide/00-foundations/01-why-kubernetes.md) to
 [20.08 A process that takes days](full-guide/20-services-behind-the-platform/08-a-process-that-takes-days.md).
 CI fails a pull request that breaks any of them, and it fails one that

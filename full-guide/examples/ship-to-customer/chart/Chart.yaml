@@ -1,5 +1,5 @@
-# The product: the Bookstore chart, unchanged, as a dependency, plus the three
-# things a release adds. release.sh sets the version and copies the release's
+# The product: the Bookstore chart as a dependency, plus the three things a
+# release adds. release.sh sets the version and copies the release's
 # migrations into files/migrations before it packages.
 apiVersion: v2
 name: bookstore-product

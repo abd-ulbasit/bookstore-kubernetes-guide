@@ -33,6 +33,7 @@ type Object struct {
 	Pod                    *corev1.PodSpec
 	Data                   map[string]string // ConfigMap data
 	Claims                 []string          // StatefulSet volume claim templates
+	ClaimClasses           []*string         // each claim's storageClassName; nil when unset
 }
 
 // Parse splits rendered YAML into objects.
@@ -63,6 +64,11 @@ func Parse(manifest []byte) ([]Object, error) {
 			if m, ok := c.(map[string]any); ok {
 				name, _, _ := unstructured.NestedString(m, "metadata", "name")
 				o.Claims = append(o.Claims, name)
+				var class *string
+				if v, ok, _ := unstructured.NestedString(m, "spec", "storageClassName"); ok {
+					class = &v
+				}
+				o.ClaimClasses = append(o.ClaimClasses, class)
 			}
 		}
 		var path []string
