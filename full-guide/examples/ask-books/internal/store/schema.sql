@@ -45,12 +45,13 @@ CREATE TABLE IF NOT EXISTS passages (
   embedding  vector(384) NOT NULL,
   words      tsvector GENERATED ALWAYS AS (to_tsvector('english', body)) STORED
 );
-CREATE INDEX IF NOT EXISTS passages_by_doc ON passages (index_name, tenant, doc);
+CREATE UNIQUE INDEX IF NOT EXISTS passages_once ON passages (index_name, tenant, doc, ord);
 CREATE INDEX IF NOT EXISTS passages_words ON passages USING gin (words);
 
 -- The service reads as ask_reader, which owns nothing. The owner of a table
 -- and superusers pass row-level security, so the service must be neither. With
--- app.tenant unset, current_setting returns null and no row matches.
+-- app.tenant unset, current_setting returns null, or an empty string on a
+-- connection that served a tenant before, and no row matches.
 DO $$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ask_reader') THEN
     CREATE ROLE ask_reader LOGIN;

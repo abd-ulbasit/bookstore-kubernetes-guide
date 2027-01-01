@@ -78,8 +78,9 @@ The boundary has to sit where the model's text has no say: in the Pod, the
 network, the tool server and the approval step.
 
 This chapter does not cover model quality, guardrail models or RAG poisoning
-(LLM08) beyond one line: [12.28](28-a-retrieval-service-with-an-evaluation-gate.md) plants a poisoned document and
-counts what the model does. This chapter does not cover the AI-generated-code
+(LLM08) beyond one line:
+[12.28](28-a-retrieval-service-with-an-evaluation-gate.md)
+plants a poisoned document and counts what the model does. This chapter does not cover the AI-generated-code
 pull request gate either, which is
 [18.05](../18-devsecops-practice/05-dependency-attacks-and-update-automation.md).
 
@@ -230,8 +231,9 @@ description and the rug pull.
 
 RAG poisoning, where the documents an agent retrieves carry the injection, is
 out of scope. A retrieved document is one more path for an injection, and the
-controls above apply to it too. [12.28](28-a-retrieval-service-with-an-evaluation-gate.md) runs that attack on a retrieval
-service. The pull request gate for AI-generated code belongs to [18.05](../18-devsecops-practice/05-dependency-attacks-and-update-automation.md).
+controls above apply to it too.
+[12.28](28-a-retrieval-service-with-an-evaluation-gate.md)
+runs that attack on a retrieval service. The pull request gate for AI-generated code belongs to [18.05](../18-devsecops-practice/05-dependency-attacks-and-update-automation.md).
 
 ## Diagrams
 

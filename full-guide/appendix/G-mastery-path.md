@@ -666,6 +666,9 @@ distributed-systems route.
 - [13.12 Day-2: runbook + on-call + DR drill + chaos game-day][c13.12]
 - [12.05 Notebooks and interactive ML][c12.05]. Notebooks and interactive ML:
   a tenant surface, off the serving path.
+- [12.28 A retrieval service with an evaluation gate][c12.28]. Passages from a
+  tenant's documents, a gate on a fixed question set and row-level security. It
+  needs 12.26, 12.27, 20.02 and 20.03.
 
 Cloud production readings (Part 14). These have no labs.
 
@@ -5055,6 +5058,7 @@ than 1,000 pages while the table still has its history.
 [c12.25]: ../12-kubernetes-for-machine-learning/25-placing-and-feeding-large-training-jobs.md
 [c12.26]: ../12-kubernetes-for-machine-learning/26-an-llm-gateway-in-go.md
 [c12.27]: ../12-kubernetes-for-machine-learning/27-a-model-release-controller.md
+[c12.28]: ../12-kubernetes-for-machine-learning/28-a-retrieval-service-with-an-evaluation-gate.md
 [c13.01]: ../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md
 [c13.02]: ../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md
 [c13.03]: ../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md

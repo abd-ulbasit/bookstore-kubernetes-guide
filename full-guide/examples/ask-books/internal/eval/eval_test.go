@@ -1,11 +1,17 @@
 package eval
 
 import (
+	"context"
+	"errors"
 	"math"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"go.opentelemetry.io/otel/trace/noop"
+
+	"bookstore.example/ask-books/internal/ask"
 	"bookstore.example/ask-books/internal/store"
 )
 
@@ -87,5 +93,27 @@ func TestSignTest(t *testing.T) {
 func TestReportsMustAskTheSameQuestions(t *testing.T) {
 	if _, err := Compare(report(1), report(1, 1)); err == nil {
 		t.Fatal("want an error")
+	}
+}
+
+type onePassage struct{}
+
+func (onePassage) Search(context.Context, string, string, []float32, string, bool, int) ([]store.Passage, error) {
+	return []store.Passage{{Text: "a passage"}}, nil
+}
+
+type noAnswer struct{}
+
+func (noAnswer) Embed(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil }
+func (noAnswer) Chat(context.Context, string, string) (string, error) {
+	return "", errors.New("down")
+}
+
+func TestARunWithAModelDownIsNotScored(t *testing.T) {
+	s := ask.Service{Store: onePassage{}, Embedders: map[string]ask.Model{"bge": noAnswer{}}, Answerer: noAnswer{},
+		Deadline: time.Second, Tracer: noop.NewTracerProvider().Tracer("")}
+	qs := []Question{{ID: 1, Group: "none", Book: "oz", Text: "q"}}
+	if _, err := Run(context.Background(), s, store.Index{Model: "bge"}, qs, true); err == nil {
+		t.Fatal("a fallback was scored")
 	}
 }

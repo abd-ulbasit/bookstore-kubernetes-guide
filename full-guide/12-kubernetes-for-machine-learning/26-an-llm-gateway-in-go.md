@@ -53,8 +53,8 @@ gateway and [12.18][c1218] enforces token budgets with Envoy AI Gateway. This
 chapter writes the program in the middle by hand, so that you can say what such
 a product must get right, and so that you can review or build one. It does not
 repeat [02.08][c0208] on retries, breakers and deadlines across several hops,
-or [20.01][c2001] on server timeouts, admission and shutdown. [12.28](28-a-retrieval-service-with-an-evaluation-gate.md) builds an
-application that calls a model, with documents of its own.
+or [20.01][c2001] on server timeouts, admission and shutdown. [12.28][c1228]
+builds an application that calls a model, with documents of its own.
 
 One thing is out of scope. When a model Pod dies after part of an answer has
 reached the client, this gateway reports a cut answer. It does not continue the
@@ -1693,3 +1693,4 @@ Checklist:
 [tomb]: https://pkg.go.dev/k8s.io/client-go/tools/cache#DeletedFinalStateUnknown
 [crcache]: https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/cache
 [genai]: https://github.com/open-telemetry/semantic-conventions-genai/releases/tag/v0.1.0
+[c1228]: 28-a-retrieval-service-with-an-evaluation-gate.md

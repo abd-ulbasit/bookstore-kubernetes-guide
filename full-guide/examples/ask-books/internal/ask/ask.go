@@ -47,8 +47,8 @@ type Service struct {
 	ChatName  string
 	Prompt    Prompt
 	Hybrid    bool
-	// Deadline covers a whole request. SearchShare of it is kept for finding
-	// passages, so that a slow embedding model leaves time to answer.
+	// Deadline covers a whole request. A quarter of it is for embedding the
+	// question, so that a slow embedding model leaves time to answer.
 	Deadline time.Duration
 	Tracer   trace.Tracer
 }
@@ -100,8 +100,6 @@ func (s Service) Ask(ctx context.Context, tenant string, index store.Index, ques
 	ctx, cancel := context.WithTimeout(ctx, s.Deadline)
 	defer cancel()
 	ctx, span := s.Tracer.Start(ctx, "ask", trace.WithAttributes(
-		attribute.String("gen_ai.operation.name", "retrieval"),
-		attribute.String("gen_ai.request.model", s.ChatName),
 		attribute.String("ask.tenant", tenant),
 		attribute.String("ask.index", index.Name),
 		attribute.String("ask.splitter", split.Version(index.Words)),
@@ -111,7 +109,12 @@ func (s Service) Ask(ctx context.Context, tenant string, index store.Index, ques
 	))
 	defer span.End()
 
-	found, degraded, err := s.Find(ctx, tenant, index, question)
+	// One span for each kind of work, so that the model's seconds are not
+	// counted as retrieval.
+	retrieval, step := s.Tracer.Start(ctx, "retrieval", trace.WithAttributes(
+		attribute.String("gen_ai.operation.name", "retrieval")))
+	found, degraded, err := s.Find(retrieval, tenant, index, question)
+	step.End()
 	if err != nil {
 		span.SetAttributes(attribute.String("error.type", "search"))
 		return Response{}, err
@@ -124,10 +127,18 @@ func (s Service) Ask(ctx context.Context, tenant string, index store.Index, ques
 	span.SetAttributes(attribute.Int64Slice("ask.passage.ids", ids))
 	r := Response{Passages: found, Index: index.Name, Prompt: s.Prompt.Version, Degraded: degraded}
 	if len(found) == 0 {
+		span.SetAttributes(attribute.String("ask.degraded", r.Degraded))
 		return r, nil
 	}
 	system, user := s.Prompt.Render(question, found[:min(Read, len(found))])
-	answer, err := s.Answerer.Chat(ctx, system, user)
+	chat, step := s.Tracer.Start(ctx, "chat "+s.ChatName, trace.WithAttributes(
+		attribute.String("gen_ai.operation.name", "chat"),
+		attribute.String("gen_ai.request.model", s.ChatName)))
+	answer, err := s.Answerer.Chat(chat, system, user)
+	if err != nil {
+		step.SetAttributes(attribute.String("error.type", "chat"))
+	}
+	step.End()
 	if err != nil {
 		r.Degraded = strings.TrimPrefix(r.Degraded+"; the answering model did not answer: passages only", "; ")
 	}

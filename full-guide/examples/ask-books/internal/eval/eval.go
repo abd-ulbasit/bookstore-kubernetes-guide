@@ -78,8 +78,8 @@ type Report struct {
 }
 
 // Score judges the passages and the answer to one question, and keeps the two
-// judgements apart. The answer check is a word match: crude, repeatable, and
-// wrong when a right answer uses other words.
+// judgements apart. The answer check looks for a string, even inside another
+// word: crude, repeatable, and wrong when a right answer uses other words.
 func Score(q Question, found []store.Passage, answer string, answered bool) Result {
 	r := Result{ID: q.ID, Group: q.Group}
 	read := ""

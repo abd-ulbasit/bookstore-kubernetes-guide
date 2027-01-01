@@ -107,12 +107,15 @@ func handler(s ask.Service, db indexes, tokens map[string]string) http.Handler {
 			return
 		}
 		start := time.Now()
-		index, err := db.Active(r.Context())
+		// The deadline covers the database too: a request that hangs holds a slot.
+		ctx, cancel := context.WithTimeout(r.Context(), s.Deadline)
+		defer cancel()
+		index, err := db.Active(ctx)
 		if err != nil {
 			http.Error(w, "no active index", http.StatusServiceUnavailable)
 			return
 		}
-		response, err := s.Ask(r.Context(), tenant, index, in.Question)
+		response, err := s.Ask(ctx, tenant, index, in.Question)
 		if err != nil {
 			// The SQLSTATE and not the message, which can quote a value.
 			var pg *pgconn.PgError
