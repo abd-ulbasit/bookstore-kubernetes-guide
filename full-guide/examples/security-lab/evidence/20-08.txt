@@ -1,0 +1,610 @@
+# Runner recording for 20-services-behind-the-platform/08-a-process-that-takes-days.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53189984325 (attempt 1)
+# Commit: ca905ea63b605be5d67d5eef884f71c0a8f3acdd
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/20-08.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## set up: the image (gofmt, vet and the tests with the race detector run in it)
+$ docker build -q -t $IMAGE "$SRC"
+sha256:833e11ff6d45e191b41363d5ba5a95eccda318d5362a734f98256f1c50f80092
+
+## set up: PostgreSQL, the schema, the server and an operator Pod
+$ kubectl -n $TNS get deploy,job
+tp operator cluster health
+NAME                       READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/admin      1/1     1            1           20s
+deployment.apps/postgres   1/1     1            1           35s
+deployment.apps/temporal   1/1     1            1           20s
+
+NAME               STATUS     COMPLETIONS   DURATION   AGE
+job.batch/schema   Complete   1/1           9s         29s
+SERVING
+
+## step 1: no engine, the process is a function in a service; kill it during 50 orders
+$ (shop drive -mode naive -prefix naive -n 50 -every 600ms -ship-after 5s -book-seconds 2 >drive.out) & d=$!
+kill_loop naive
+wait $d; cat drive.out
+sleep 10
+summary naive-
+kill 1 of app=naive (SIGKILL)
+kill 2 of app=naive (SIGKILL)
+kill 3 of app=naive (SIGKILL)
+kill 4 of app=naive (SIGKILL)
+placed=50 shipped_accepted=17 shipped_unknown=33 errors=0
+orders=50 reserved=50 charges=47 charge_requests=47 finished=17 refunds=0 released=0
+charged_not_finished=30 stock_held=33 charged_twice=0 alerts=0
+first stuck: naive-005 naive-006 naive-007
+
+## step 2a: the same process as a workflow, both workers killed the same way
+$ (shop drive -prefix wf -n 50 -every 600ms -ship-after 5s -book-seconds 2 >drive.out) & d=$!
+kill_loop worker
+wait $d; cat drive.out
+rolled worker
+wait_done wf- 240
+summary wf-
+kill 1 of app=worker (SIGKILL)
+kill 2 of app=worker (SIGKILL)
+kill 3 of app=worker (SIGKILL)
+kill 4 of app=worker (SIGKILL)
+placed=50 shipped_accepted=50 shipped_unknown=0 errors=0
+no run with prefix wf- is open (waited 10 s)
+orders=50 reserved=50 charges=50 charge_requests=50 finished=50 refunds=0 released=0
+charged_not_finished=0 stock_held=0 charged_twice=0 alerts=0
+
+## step 2b: the charge reaches the provider and the answer is lost, with an idempotency key
+$ shop drive -prefix keyed -n 10 -card lost-reply -ship-after 2s
+wait_done keyed- 90
+summary keyed-
+calls keyed-001
+placed=10 shipped_accepted=10 shipped_unknown=0 errors=0
+no run with prefix keyed- is open (waited 3 s)
+orders=10 reserved=10 charges=10 charge_requests=20 finished=10 refunds=0 released=0
+charged_not_finished=0 stock_held=0 charged_twice=0 alerts=0
+keyed-001: reserve=1/1 charge=1/2 ship=1/1 finish=1/1
+
+## step 2c (deliberate): the same orders with the key taken off the charge
+$ shop drive -prefix nokey -n 10 -card lost-reply -ship-after 2s
+wait_done nokey- 90
+summary nokey-
+calls nokey-001
+placed=10 shipped_accepted=10 shipped_unknown=0 errors=0
+no run with prefix nokey- is open (waited 4 s)
+orders=10 reserved=10 charges=20 charge_requests=20 finished=10 refunds=0 released=0
+charged_not_finished=0 stock_held=0 charged_twice=10 alerts=0
+nokey-001: reserve=1/1 charge=2/2 ship=1/1 finish=1/1
+
+## step 3a: one order's history
+$ shop drive -prefix hist -n 1 -ship-after 3s
+wait_done hist- 60
+history_lines hist-001
+placed=1 shipped_accepted=1 shipped_unknown=0 errors=0
+no run with prefix hist- is open (waited 3 s)
+1   WORKFLOW_EXECUTION_STARTED  
+2   WORKFLOW_TASK_SCHEDULED 
+3   WORKFLOW_TASK_STARTED   
+4   WORKFLOW_TASK_COMPLETED 
+5   ACTIVITY_TASK_SCHEDULED ReserveStock
+6   ACTIVITY_TASK_STARTED   
+7   ACTIVITY_TASK_COMPLETED 
+8   WORKFLOW_TASK_SCHEDULED 
+9   WORKFLOW_TASK_STARTED   
+10  WORKFLOW_TASK_COMPLETED 
+11  ACTIVITY_TASK_SCHEDULED ChargeCard
+12  ACTIVITY_TASK_STARTED   
+13  ACTIVITY_TASK_COMPLETED 
+14  WORKFLOW_TASK_SCHEDULED 
+15  WORKFLOW_TASK_STARTED   
+16  WORKFLOW_TASK_COMPLETED 
+17  ACTIVITY_TASK_SCHEDULED BookShipment
+18  ACTIVITY_TASK_STARTED   
+19  ACTIVITY_TASK_COMPLETED 
+20  WORKFLOW_TASK_SCHEDULED 
+21  WORKFLOW_TASK_STARTED   
+22  WORKFLOW_TASK_COMPLETED 
+23  TIMER_STARTED   
+24  WORKFLOW_EXECUTION_SIGNALED shipped
+25  WORKFLOW_TASK_SCHEDULED 
+26  WORKFLOW_TASK_STARTED   
+27  WORKFLOW_TASK_COMPLETED 
+28  TIMER_CANCELED  
+29  ACTIVITY_TASK_SCHEDULED Finish
+30  ACTIVITY_TASK_STARTED   
+31  ACTIVITY_TASK_COMPLETED 
+32  WORKFLOW_TASK_SCHEDULED 
+33  WORKFLOW_TASK_STARTED   
+34  WORKFLOW_TASK_COMPLETED 
+35  WORKFLOW_EXECUTION_COMPLETED    
+
+## step 3b (deliberate): workflow code that reads the machine's clock
+$ shop drive -prefix clock -n 1 -ship-after -1s
+sleep 20
+kubectl -n $SHOP rollout restart deploy/worker
+rolled worker
+shop drive -prefix clock -n 1 -ship-only -ship-after 0s
+sleep 15
+status clock-001
+tp workflow show -w clock-001 -o json | jq -r '[.events[] | select(.eventType=="EVENT_TYPE_WORKFLOW_TASK_FAILED")][0].workflowTaskFailedEventAttributes | .cause, .failure.message'
+calls clock-001
+placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
+deployment.apps/worker restarted
+placed=0 shipped_accepted=1 shipped_unknown=0 errors=0
+  Status   WorkflowId  Type     StartTime   
+  Running  clock-001   Order  37 seconds ago
+WORKFLOW_TASK_FAILED_CAUSE_NON_DETERMINISTIC_ERROR
+[TMPRL1100] lookup failed for scheduledEventID to activityID: scheduleEventID: 17, activityID: 17
+clock-001: reserve=1/1 fraud=1/1 charge=1/1
+
+$ tp workflow terminate -w clock-001 --reason "lab: broken release"
+Workflow terminated
+
+## step 3c: the static check, on the real code and on the broken package
+$ docker run --rm p20-08/tools:1 sh -c 'workflowcheck . && echo "workflowcheck .: no finding"'
+docker run --rm p20-08/tools:1 sh -c 'workflowcheck ./broken; echo "exit=$?"' | grep -E '^/|^exit' | sed 's|^/src/||'
+workflowcheck .: no finding
+/src/broken/broken.go:30:6: github.com/bookstore-platform/fulfilment/broken.Clock is non-deterministic, reason: calls non-deterministic function time.Since
+  time.Since is non-deterministic, reason: calls non-deterministic function time.Now
+    time.Now is non-deterministic, reason: declared non-deterministic
+/src/broken/broken.go:48:6: github.com/bookstore-platform/fulfilment/broken.Random is non-deterministic, reason: calls non-deterministic function math/rand.Intn
+  math/rand.Intn is non-deterministic, reason: calls non-deterministic function math/rand.globalRand
+    math/rand.globalRand is non-deterministic, reason: declared non-deterministic
+/src/broken/broken.go:66:6: github.com/bookstore-platform/fulfilment/broken.MapOrder is non-deterministic, reason: iterates over map
+exit=3
+
+## step 4a: a declined card is not retried; an unavailable provider is
+$ shop drive -prefix t4decl -n 1 -card declined -ship-after -1s
+shop drive -prefix t4flaky -n 1 -card flaky -ship-after 8s
+sleep 20
+attempts t4decl-001
+calls t4decl-001
+attempts t4flaky-001
+calls t4flaky-001
+placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
+placed=1 shipped_accepted=1 shipped_unknown=0 errors=0
+ReserveStock attempt=1 after=-
+ChargeCard attempt=1 after=-
+RefundCard attempt=1 after=-
+ReleaseStock attempt=1 after=-
+t4decl-001: reserve=1/1 charge=0/1 refund=0/1 release=1/1
+ReserveStock attempt=1 after=-
+ChargeCard attempt=3 after=charge: 503 Service Unavailable: Service Unavailable
+BookShipment attempt=1 after=-
+Finish attempt=1 after=-
+t4flaky-001: reserve=1/1 charge=1/3 ship=1/1 finish=1/1
+
+## step 4b: an attempt that gets no answer ends at Start-To-Close (10 s)
+$ shop drive -prefix t4hang -n 1 -card hang -ship-after 18s
+wait_done t4hang- 90
+attempts t4hang-001 | grep Charge
+calls t4hang-001
+placed=1 shipped_accepted=1 shipped_unknown=0 errors=0
+no run with prefix t4hang- is open (waited 3 s)
+ChargeCard attempt=2 after=activity StartToClose timeout
+t4hang-001: reserve=1/1 charge=1/2 ship=1/1 finish=1/1
+
+## step 4c: a long step with a heartbeat timeout of 5 s, its worker killed
+$ kill_booking t4beat-001
+placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
+workers killed 5 s into a 20 s booking
+  Type                BookShipment
+  State               Started
+  Attempt             2
+  LastStartedTime     3 seconds ago
+parcel booked 27 s after the kill
+
+## step 4d (deliberate): the same with no heartbeat; only Start-To-Close (2 min) is left
+$ kill_booking t4nobeat-001 -no-heartbeat
+placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
+workers killed 5 s into a 20 s booking
+  Type                BookShipment
+  State               Started
+  Attempt             1
+  LastStartedTime     14 seconds ago
+parcel booked 137 s after the kill
+
+$ shop drive -prefix t4beat -n 1 -ship-only -ship-after 0s
+shop drive -prefix t4nobeat -n 1 -ship-only -ship-after 0s
+wait_done t4 90
+placed=0 shipped_accepted=1 shipped_unknown=0 errors=0
+placed=0 shipped_accepted=1 shipped_unknown=0 errors=0
+no run with prefix t4 is open (waited 0 s)
+
+## step 5a: a declined payment releases the stock
+$ shop drive -prefix u5decl -n 5 -card declined -ship-after -1s
+wait_done u5decl- 60
+summary u5decl-
+placed=5 shipped_accepted=0 shipped_unknown=0 errors=0
+no run with prefix u5decl- is open (waited 3 s)
+orders=5 reserved=5 charges=0 charge_requests=5 finished=0 refunds=0 released=5
+charged_not_finished=0 stock_held=0 charged_twice=0 alerts=0
+
+## step 5b (deliberate): cancel during booking; the undo steps get the cancelled context
+$ cancel_case u5bad-001
+placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
+Canceled workflow
+   Status   WorkflowId  Type     StartTime   
+  Canceled  u5bad-001   Order  24 seconds ago
+u5bad-001: reserve=1/1 charge=1/1
+
+## step 5c: the same with a disconnected context
+$ cancel_case u5good-001
+placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
+Canceled workflow
+   Status   WorkflowId  Type     StartTime   
+  Canceled  u5good-001  Order  24 seconds ago
+u5good-001: reserve=1/1 charge=1/1 unship=0/1 refund=1/1 release=1/1
+
+## step 5d: a refund that keeps failing is kept, and somebody is told
+$ shop drive -prefix u5ref -n 1 -card refund-fails -ship-after -1s -ship-within 5s
+sleep 45
+tp workflow describe -w u5ref-001 | sed -n '/Pending Activities/,$p' | grep -E 'Type|State|Attempt|LastFailure|message' | head -8
+calls u5ref-001
+kubectl -n $SHOP logs -l app=worker --tail=-1 | grep -m1 'telling a person' | cut -c1-200
+shop get -method POST /repair
+wait_done u5ref- 90
+calls u5ref-001
+placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
+  Type                RefundCard
+  State               Scheduled
+  Attempt             8
+  MaximumAttempts     0
+  LastFailure         {"message":"refund: 503 Service Unavailable: Service Unavailable","source":"GoSDK","applicationFailureInfo":{}}
+u5ref-001: reserve=1/1 charge=1/1 ship=1/1 unship=1/1 refund=0/7 alert=1/1
+time=2027-01-01T19:58:47.171Z level=ERROR msg="refund keeps failing, telling a person" Namespace=bookstore TaskQueue=fulfilment WorkerID=1@worker-78b585f4f8-wx76k@ ActivityID=34 ActivityType=RefundCar
+no run with prefix u5ref- is open (waited 9 s)
+u5ref-001: reserve=1/1 charge=1/1 ship=1/1 unship=1/1 refund=1/8 release=1/1 alert=1/1
+
+## step 6a: a timer; nothing reports shipped within 15 s
+$ shop drive -prefix wait -n 1 -ship-after -1s -ship-within 15s
+sleep 8
+history_lines wait-001 | tail -3
+wait_done wait- 60
+history_lines wait-001 | grep -E 'TIMER|FAILED'
+calls wait-001
+placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
+21  WORKFLOW_TASK_STARTED   
+22  WORKFLOW_TASK_COMPLETED 
+23  TIMER_STARTED   
+no run with prefix wait- is open (waited 9 s)
+23  TIMER_STARTED   
+24  TIMER_FIRED 
+46  WORKFLOW_EXECUTION_FAILED   
+wait-001: reserve=1/1 charge=1/1 ship=1/1 unship=1/1 refund=1/1 release=1/1
+
+## step 6b: three days of waiting in a unit test
+$ docker run --rm p20-08/tools:1 sh -c 'go test -count=1 -run "ThreeDays|NeverShipped" -v . 2>&1 | grep -E "^(---|ok|FAIL)"'
+--- PASS: TestShippedAfterThreeDays (0.00s)
+--- PASS: TestNeverShippedIsUndoneNewestFirst (0.00s)
+ok      github.com/bookstore-platform/fulfilment    0.014s
+
+## step 7a: 30 orders wait for the warehouse; save three histories
+$ shop drive -prefix chg -n 30 -every 100ms -ship-after -1s
+sleep 10
+echo "open: $(running chg-)"
+mkdir -p histories
+for i in 001 002 003; do tp workflow show -w chg-$i -o json >histories/chg-$i.json; done
+placed=30 shipped_accepted=0 shipped_unknown=0 errors=0
+open: 30
+
+## step 7b: the replay test, before anything is deployed
+$ replay histories v2-unpatched
+replay histories v2-patched
+replay with release v2-unpatched: FAIL
+release v2-unpatched cannot continue this run: [TMPRL1100] During replay, a matching Timer command was expected in history event position 23.
+replay of 3 saved histories with release v2-patched: pass
+
+## step 7c (deliberate): deploy the new step as it is, then report the orders shipped
+$ shop drive -prefix chg -n 30 -every 100ms -ship-only -ship-after 0s
+sleep 20
+echo "open: $(running chg-)"
+status chg-001
+tp workflow show -w chg-001 -o json | jq -r '[.events[] | select(.eventType=="EVENT_TYPE_WORKFLOW_TASK_FAILED")][0].workflowTaskFailedEventAttributes | .cause, .failure.message'
+summary chg-
+placed=0 shipped_accepted=30 shipped_unknown=0 errors=0
+open: 30
+  Status   WorkflowId  Type     StartTime  
+  Running  chg-001     Order  2 minutes ago
+WORKFLOW_TASK_FAILED_CAUSE_NON_DETERMINISTIC_ERROR
+[TMPRL1100] During replay, a matching Timer command was expected in history event position 23. However, the replayed code did not produce that. Possible causes are nondeterministic workflow definition code, or an incompatible change in the workflow definition.
+orders=30 reserved=30 charges=30 charge_requests=30 finished=0 refunds=0 released=0
+charged_not_finished=30 stock_held=30 charged_twice=0 alerts=0
+first stuck: chg-001 chg-002 chg-003
+
+## step 7d: the same step behind GetVersion
+$ wait_done chg- 180
+summary chg-
+shop drive -prefix after -n 1 -ship-after 2s
+wait_done after- 60
+calls chg-001
+calls after-001
+no run with prefix chg- is open (waited 13 s)
+orders=30 reserved=30 charges=30 charge_requests=30 finished=30 refunds=0 released=0
+charged_not_finished=0 stock_held=0 charged_twice=0 alerts=0
+placed=1 shipped_accepted=1 shipped_unknown=0 errors=0
+no run with prefix after- is open (waited 3 s)
+chg-001: reserve=1/1 charge=1/1 ship=1/1 finish=1/1
+after-001: reserve=1/1 fraud=1/1 charge=1/1 ship=1/1 finish=1/1
+
+## step 7e: Worker Versioning: the old build keeps its runs, the new one takes new orders
+$ shop drive -task-queue versioned -prefix pin -n 10 -every 100ms -ship-after -1s
+placed=10 shipped_accepted=0 shipped_unknown=0 errors=0
+
+$ current v2
+sleep 5
+shop drive -task-queue versioned -prefix newv -n 10 -every 100ms -ship-after 2s
+shop drive -task-queue versioned -prefix pin -n 10 -every 100ms -ship-only -ship-after 0s
+wait_done pin- 90
+wait_done newv- 90
+calls pin-001
+calls newv-001
+tp worker deployment describe --name fulfilment | sed -n '/Version Summaries/,$p'
+Successfully set the current worker deployment version
+placed=10 shipped_accepted=10 shipped_unknown=0 errors=0
+placed=0 shipped_accepted=10 shipped_unknown=0 errors=0
+no run with prefix pin- is open (waited 4 s)
+no run with prefix newv- is open (waited 0 s)
+pin-001: reserve=1/1 charge=1/1 ship=1/1 finish=1/1
+newv-001: reserve=1/1 fraud=1/1 charge=1/1 ship=1/1 finish=1/1
+Version Summaries:
+  DeploymentName  BuildID  DrainageStatus    CreateTime  
+  fulfilment      v2       unspecified     14 seconds ago
+  fulfilment      v1       draining        16 seconds ago
+
+## step 8a: two rollouts of the workers while 60 orders run
+$ (shop drive -prefix roll -n 60 -every 500ms -ship-after 3s -book-seconds 2 >drive.out) & d=$!
+for i in 1 2; do sleep 8; kubectl -n $SHOP rollout restart deploy/worker; rolled worker; done
+wait $d; cat drive.out
+wait_done roll- 180
+summary roll-
+deployment.apps/worker restarted
+deployment.apps/worker restarted
+placed=60 shipped_accepted=60 shipped_unknown=0 errors=0
+no run with prefix roll- is open (waited 3 s)
+orders=60 reserved=60 charges=60 charge_requests=60 finished=60 refunds=0 released=0
+charged_not_finished=0 stock_held=0 charged_twice=0 alerts=0
+
+## step 8b: the server is gone for a minute
+$ shop drive -prefix down -n 10 -every 100ms -ship-after -1s
+shop drive -prefix downtimer -n 1 -ship-after -1s -ship-within 20s
+(shop drive -prefix during -n 5 -every 200ms -ship-after 2s -book-seconds 1 >drive.out) & d=$!
+sleep 1
+kubectl -n $TNS scale deploy/temporal --replicas=0
+kubectl -n $TNS wait --for=delete pod -l app=temporal --timeout=90s
+sleep 60
+echo "-- one start while there is no server:"
+tp workflow start --type Order --task-queue fulfilment -w nobody-001 --command-timeout 10s 2>&1 | grep -o 'Nothing is listening at [a-z0-9:.-]*'
+calls downtimer-001
+kubectl -n $TNS scale deploy/temporal --replicas=1
+rolled temporal $TNS
+t=$SECONDS; wait_for 90 tp operator cluster health; echo "healthy $((SECONDS - t)) s after the Pod was ready"
+wait $d; cat drive.out
+shop drive -prefix down -n 10 -every 100ms -ship-only -ship-after 0s
+wait_done down 180
+wait_done during- 180
+summary down-
+calls downtimer-001
+summary during-
+placed=10 shipped_accepted=0 shipped_unknown=0 errors=0
+placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
+deployment.apps/temporal scaled
+pod/temporal-6479cbdcd-rxpvv condition met
+-- one start while there is no server:
+Nothing is listening at temporal:7233
+downtimer-001: reserve=1/1 charge=1/1 ship=1/1
+deployment.apps/temporal scaled
+healthy 2 s after the Pod was ready
+placed=5 shipped_accepted=5 shipped_unknown=0 errors=0
+placed=0 shipped_accepted=10 shipped_unknown=0 errors=0
+no run with prefix down is open (waited 29 s)
+no run with prefix during- is open (waited 0 s)
+orders=10 reserved=10 charges=10 charge_requests=10 finished=10 refunds=0 released=0
+charged_not_finished=0 stock_held=0 charged_twice=0 alerts=0
+downtimer-001: reserve=1/1 charge=1/1 ship=1/2 unship=1/1 refund=1/1 release=1/1
+orders=5 reserved=5 charges=5 charge_requests=7 finished=5 refunds=0 released=0
+charged_not_finished=0 stock_held=0 charged_twice=0 alerts=0
+
+## step 8c: the backlog, with no worker
+$ kubectl -n $SHOP scale deploy/worker --replicas=0
+kubectl -n $SHOP wait --for=delete pod -l app=worker --timeout=90s
+shop drive -prefix back -n 30 -every 100ms -ship-after -1s
+sleep 30
+tp task-queue describe -t fulfilment
+kubectl -n $SHOP scale deploy/worker --replicas=2
+rolled worker
+sleep 20
+tp task-queue describe -t fulfilment | grep -A3 'Task Queue Statistics'
+shop drive -prefix back -n 30 -every 100ms -ship-only -ship-after 0s
+wait_done back- 120
+deployment.apps/worker scaled
+pod/worker-77684b8c5c-5jx9x condition met
+pod/worker-77684b8c5c-gp88q condition met
+placed=30 shipped_accepted=0 shipped_unknown=0 errors=0
+Task Queue Statistics:
+    BuildID    TaskQueueType  ApproximateBacklogCount  ApproximateBacklogAge  BacklogIncreaseRate  TasksAddRate  TasksDispatchRate
+  UNVERSIONED  activity                             0  0s                                       0             0                  0
+  UNVERSIONED  workflow                            30  33.171316765s                    0.5155925     0.5155925                  0
+Pollers:
+  BuildID  TaskQueueType  Identity  LastAccessTime  RatePerSecond
+deployment.apps/worker scaled
+Task Queue Statistics:
+    BuildID    TaskQueueType  ApproximateBacklogCount  ApproximateBacklogAge  BacklogIncreaseRate  TasksAddRate  TasksDispatchRate
+  UNVERSIONED  workflow                             0  0s                              -0.6465837             0          0.6465837
+  UNVERSIONED  activity                             0  0s                                       0             0                  0
+placed=0 shipped_accepted=30 shipped_unknown=0 errors=0
+no run with prefix back- is open (waited 3 s)
+
+## step 8d: how long a finished run is kept
+$ tp operator namespace describe -n bookstore | grep -i retention
+  Config.WorkflowExecutionRetentionTtl  72h0m0s
+
+## step 8e (deliberate): restore a backup taken before two orders were charged
+$ kubectl -n $SHOP scale deploy/worker --replicas=0
+kubectl -n $SHOP wait --for=delete pod -l app=worker --timeout=90s
+shop drive -prefix rest -n 2 -ship-after -1s
+for db in temporal temporal_visibility; do kubectl -n $TNS exec deploy/postgres -- pg_dump -U temporal -Fc -f /tmp/$db.dump $db; done
+echo "backup taken: both orders started, nothing reserved or charged"
+kubectl -n $SHOP scale deploy/worker --replicas=2; rolled worker
+shop drive -prefix rest -n 2 -ship-only -ship-after 3s
+wait_done rest- 90
+summary rest-
+deployment.apps/worker scaled
+pod/worker-77684b8c5c-cmfck condition met
+pod/worker-77684b8c5c-g59wg condition met
+placed=2 shipped_accepted=0 shipped_unknown=0 errors=0
+backup taken: both orders started, nothing reserved or charged
+deployment.apps/worker scaled
+placed=0 shipped_accepted=2 shipped_unknown=0 errors=0
+no run with prefix rest- is open (waited 3 s)
+orders=2 reserved=2 charges=2 charge_requests=2 finished=2 refunds=0 released=0
+charged_not_finished=0 stock_held=0 charged_twice=0 alerts=0
+
+$ shop get -method POST /forget/rest-002
+kubectl -n $TNS scale deploy/temporal --replicas=0
+kubectl -n $TNS wait --for=delete pod -l app=temporal --timeout=90s
+for db in temporal temporal_visibility; do
+  kubectl -n $TNS exec deploy/postgres -- sh -c "dropdb -U temporal --force $db && createdb -U temporal $db && pg_restore -U temporal -d $db /tmp/$db.dump"
+done
+kubectl -n $TNS scale deploy/temporal --replicas=1; rolled temporal $TNS
+wait_for 90 tp operator cluster health; sleep 30
+echo "the server believes these are open: $(running rest-)"
+shop drive -prefix rest -n 2 -ship-only -ship-after 0s
+wait_done rest- 120
+calls rest-001
+calls rest-002
+deployment.apps/temporal scaled
+pod/temporal-6479cbdcd-bmp8r condition met
+deployment.apps/temporal scaled
+the server believes these are open: 2
+placed=0 shipped_accepted=2 shipped_unknown=0 errors=0
+no run with prefix rest- is open (waited 10 s)
+rest-001: reserve=1/2 charge=1/2 ship=1/2 finish=1/2
+rest-002: reserve=2/2 charge=2/2 ship=2/2 finish=2/2
+
+## step 8f (deliberate): change the shard count of a running cluster
+$ kubectl -n $TNS set env deploy/temporal NUM_HISTORY_SHARDS=8
+rolled temporal $TNS
+wait_for 90 tp operator cluster health
+kubectl -n $TNS logs deploy/temporal | grep -m1 numHistoryShards | jq -c 'del(.ts, .component, ."logging-call-at")'
+sql 'select count(*) as shards, min(shard_id), max(shard_id) from shards'
+deployment.apps/temporal env updated
+{"level":"warn","msg":"Supplied configuration key/value mismatches persisted cluster metadata. Continuing with the persisted value as this value cannot be changed once initialized.","key":"persistence.numHistoryShards","ignored-value":8,"value":4}
+4|1|4
+
+## step 9a: what the database and the UI hold
+$ shop drive -prefix pii -n 1 -customer "Grace Hopper" -card declined -ship-after -1s
+wait_done pii- 60
+echo "history rows holding the name: $(name_rows 'Grace Hopper')"
+ui_history pii-001 | grep -o 'card declined for [A-Za-z ]*' | head -1
+ui_history pii-001 | jq -r "$INPUT"
+placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
+no run with prefix pii- is open (waited 57 s)
+history rows holding the name: 7
+card declined for Grace Hopper
+{"ID":"pii-001","Customer":"Grace Hopper","Card":"declined","BookSeconds":1,"NoHeartbeat":false,"ShipWithin":0,"Placed":"2027-01-01T20:08:08.099622677Z"}
+
+## step 9b: a payload codec in the client and the workers
+$ shop drive -prefix enc -n 1 -customer "Katherine Johnson" -card declined -ship-after -1s
+wait_done enc- 60
+echo "history rows holding the name: $(name_rows 'Katherine Johnson')"
+ui_history enc-001 | jq -r "$INPUT" | grep -a -c 'Katherine'
+ui_history enc-001 | jq -c '.history.events[0].workflowExecutionStartedEventAttributes.input.payloads[0]' | cut -c1-120
+echo "-- still readable:"
+tp workflow describe -w enc-001 | grep -E 'WorkflowId|Type|TaskQueue|Status|Failure|Message' | head -8
+history_lines enc-001 | grep ACTIVITY_TASK_SCHEDULED
+placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
+no run with prefix enc- is open (waited 3 s)
+history rows holding the name: 0
+0
+{"metadata":{"encoding":"YmluYXJ5L2VuY3J5cHRlZA=="},"data":"nQLBXPWAGtQqhN5/lfai/2KkD3Nxk9wBMcOMCCc9MUH2K5xSO59hT+tEWv4N
+-- still readable:
+  WorkflowId            enc-001
+  Type                  Order
+  TaskQueue             fulfilment
+  RootWorkflowId        enc-001
+  Status   FAILED
+  Failure  
+    Message: Encoded failure
+        Message: Encoded failure
+5   ACTIVITY_TASK_SCHEDULED ReserveStock
+11  ACTIVITY_TASK_SCHEDULED ChargeCard
+17  ACTIVITY_TASK_SCHEDULED RefundCard
+23  ACTIVITY_TASK_SCHEDULED ReleaseStock
+
+## step 10a (deliberate): a Pod of another namespace, with no credential
+$ shop drive -prefix sec -n 2 -ship-after -1s
+sleep 5
+stranger() { kubectl -n $OTHER exec deploy/stranger -- temporal "$@"; }
+stranger workflow list --query "WorkflowId STARTS_WITH 'sec-'"
+stranger workflow signal -w sec-001 --name shipped
+stranger workflow terminate -w sec-002 --reason "not mine"
+sleep 5
+calls sec-001
+status sec-002
+calls sec-002
+placed=2 shipped_accepted=0 shipped_unknown=0 errors=0
+  Status   WorkflowId  Type     StartTime  
+  Running  sec-002     Order  5 seconds ago
+  Running  sec-001     Order  6 seconds ago
+Signal workflow succeeded
+Workflow terminated
+sec-001: reserve=1/1 charge=1/1 ship=1/1 finish=1/1
+    Status    WorkflowId  Type     StartTime   
+  Terminated  sec-002     Order  11 seconds ago
+sec-002: reserve=1/1 charge=1/1 ship=1/1
+
+## step 10b: the NetworkPolicy
+$ kubectl apply -f policy.yaml
+sleep 5
+stranger workflow list --command-timeout 10s 2>&1 | tail -3
+kubectl -n $SHOP exec deploy/client -- fulfilment drive -prefix closed -n 1 -ship-after 2s
+wait_done closed- 90
+calls closed-001
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/dns created
+networkpolicy.networking.k8s.io/server created
+networkpolicy.networking.k8s.io/database created
+networkpolicy.networking.k8s.io/operators created
+    ✓ DNS resolved (1 address)
+    ? TCP check inconclusive: diagnosis deadline reached
+command terminated with exit code 1
+placed=1 shipped_accepted=1 shipped_unknown=0 errors=0
+no run with prefix closed- is open (waited 4 s)
+closed-001: reserve=1/1 charge=1/1 ship=1/1 finish=1/1
+
+## step 11: rebuild it. The return: the checks fail as shipped, then pass with the sealed answer
+$ bash "$SRC/rebuild/check.sh"; echo "exit=$?"
+bash "$SRC/rebuild/check.sh" "$work/answer"; echo "exit=$?"
+FAIL: TestReturnParcelOnDay29IsRefundedOnce
+FAIL: TestReturnNoParcelClosesAfter30Days
+FAIL: TestReturnParcelOnDay31IsTooLate
+FAIL: TestReturnRefundThatFails8TimesIsStillMade
+FAIL: TestReturnNoParcelClosesAfter30Days
+FAIL: TestReturnParcelOnDay31IsTooLate
+FAIL: TestReturnRefundThatFails8TimesIsStillMade
+FAIL
+exit=1
+PASS: TestReturnParcelOnDay29IsRefundedOnce
+PASS: TestReturnNoParcelClosesAfter30Days
+PASS: TestReturnParcelOnDay31IsTooLate
+PASS: TestReturnRefundThatFails8TimesIsStillMade
+PASS
+exit=0
+
+## footprint
+$ for n in $NODES; do docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' $n; done
+for n in $NODES; do docker exec $n cat /sys/fs/cgroup/memory.peak | awk '{printf "node cgroup memory peak: %.0f MiB\n", $1/1048576}'; done
+cat /proc/pressure/memory 2>/dev/null || docker exec $(echo $NODES | head -1) cat /proc/pressure/memory
+bookstore-control-plane 1.015GiB / 15.61GiB
+node cgroup memory peak: 2618 MiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1409
+full avg10=0.00 avg60=0.00 avg300=0.00 total=23
+
+## done
