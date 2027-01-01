@@ -1,0 +1,59 @@
+# Nothing talks to anything unless a policy below says so.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: default-deny, namespace: p15-08-flags }
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: dns, namespace: p15-08-flags }
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+---
+# The service may reach flagd (8013 evaluation, 8015 sync) and nothing else, and
+# only the driver may call it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: app, namespace: p15-08-flags }
+spec:
+  podSelector: { matchLabels: { role: app } }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { role: driver } } }]
+      ports: [{ port: 8080 }]
+  egress:
+    - to: [{ podSelector: { matchLabels: { role: flagd } } }]
+      ports: [{ port: 8013 }, { port: 8015 }]
+---
+# flagd calls nobody. The driver reads its management (8014) and OFREP (8016) ports.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: flagd, namespace: p15-08-flags }
+spec:
+  podSelector: { matchLabels: { role: flagd } }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { role: app } } }]
+      ports: [{ port: 8013 }, { port: 8015 }]
+    - from: [{ podSelector: { matchLabels: { role: driver } } }]
+      ports: [{ port: 8014 }, { port: 8016 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: driver, namespace: p15-08-flags }
+spec:
+  podSelector: { matchLabels: { role: driver } }
+  policyTypes: ["Egress"]
+  egress:
+    - to: [{ podSelector: { matchLabels: { role: app } } }]
+      ports: [{ port: 8080 }]
+    - to: [{ podSelector: { matchLabels: { role: flagd } } }]
+      ports: [{ port: 8014 }, { port: 8016 }]

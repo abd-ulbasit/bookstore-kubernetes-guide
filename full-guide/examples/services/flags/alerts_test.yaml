@@ -1,0 +1,29 @@
+# promtool test rules alerts_test.yaml
+rule_files:
+  - alerts.yaml
+evaluation_interval: 1m
+tests:
+  - name: a wrong type fires after two minutes
+    interval: 1m
+    input_series:
+      - series: 'feature_flag_evaluations_total{flag="search-new-engine",variant="on",reason="ERROR",error_code="TYPE_MISMATCH",pod="a"}'
+        values: '0+60x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: FlagEvaluationErrors
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+              flag: search-new-engine
+              error_code: TYPE_MISMATCH
+            exp_annotations:
+              summary: "search-new-engine is answering with the code default (TYPE_MISMATCH)"
+  - name: healthy evaluations stay quiet
+    interval: 1m
+    input_series:
+      - series: 'feature_flag_evaluations_total{flag="search-new-engine",variant="on",reason="TARGETING_MATCH",error_code="",pod="a"}'
+        values: '0+60x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: FlagEvaluationErrors
+        exp_alerts: []

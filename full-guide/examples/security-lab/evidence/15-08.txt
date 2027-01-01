@@ -1,0 +1,439 @@
+# Runner recording for 15-day-to-day-production-ops/08-feature-flags-and-dark-launches.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53194553904 (attempt 1)
+# Commit: 1a0088608aa726f9d2a8c750a5ac3579d0b27ab6
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/15-08.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## set-up: tools, images, namespace, flagd, the service
+images built (gofmt, vet and go test -race pass inside the build), flagd and the service are ready
+
+## step 1: the new engine is deployed, switched off
+$ cat "$SRC/flags.json"
+{
+  "$schema": "https://flagd.dev/schema/v0/flags.json",
+  "flags": {
+    "search-new-engine": {
+      "state": "ENABLED",
+      "variants": { "on": true, "off": false },
+      "defaultVariant": "off",
+      "metadata": {
+        "owner": "team-search",
+        "purpose": "Roll out the indexed search engine in place of the substring scan.",
+        "remove_by": "2027-03-31"
+      }
+    },
+    "search-enabled": {
+      "state": "ENABLED",
+      "variants": { "on": true, "off": false },
+      "defaultVariant": "on",
+      "metadata": {
+        "owner": "team-search",
+        "purpose": "Kill switch: turn book search off when it harms the rest of the shop.",
+        "remove_by": "2027-12-31"
+      }
+    }
+  }
+}
+
+$ probe count -users 1000
+users=1000 old=1000
+
+$ probe metrics -url http://books:8080 | grep evaluations
+feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="STATIC",variant="on"} 1000
+feature_flag_evaluations_total{error_code="",flag="search-new-engine",reason="STATIC",variant="off"} 1000
+
+## step 1b: whoever can change this ConfigMap can change what runs, so say who
+$ cat "$K8S/flag-editor-rbac.yaml"
+kubectl apply -f "$K8S/flag-editor-rbac.yaml"
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: flag-editor, namespace: p15-08-flags }
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: flag-editor, namespace: p15-08-flags }
+rules:
+  # One ConfigMap by name. No create, no list, no other object.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["flags"]
+    verbs: ["get", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: flag-editor, namespace: p15-08-flags }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: flag-editor }
+subjects: [{ kind: ServiceAccount, name: flag-editor, namespace: p15-08-flags }]
+serviceaccount/flag-editor created
+role.rbac.authorization.k8s.io/flag-editor created
+rolebinding.rbac.authorization.k8s.io/flag-editor created
+
+$ for who in flag-editor default; do printf '%s may patch configmap/flags: ' "$who"; k auth can-i patch configmap/flags --as="system:serviceaccount:$NS:$who"; done
+flag-editor may patch configmap/flags: yes
+default may patch configmap/flags: no
+
+$ printf 'flag-editor may patch another ConfigMap: '; k auth can-i patch configmap/other --as="system:serviceaccount:$NS:flag-editor"
+flag-editor may patch another ConfigMap: no
+
+## step 2a: on for one tenant
+$ jq -c '.flags["search-new-engine"].targeting' current.json
+probe count -users 1000 -tenant acme
+probe count -users 1000 -tenant globex
+{"if":[{"==":[{"var":"tenant"},"acme"]},"on","off"]}
+users=1000 new=1000
+users=1000 old=1000
+
+## step 2b: on for 5 percent of users, counted over 10,000 user ids
+$ jq -c '.flags["search-new-engine"].targeting' current.json
+probe count -users 10000
+probe count -users 10000 -list > five.txt; wc -l < five.txt
+{"fractional":[["on",5],["off",95]]}
+users=10000 old=9474 new=526
+526
+
+$ probe same -user user-00035 -n 12
+probe same -user user-00000 -n 12
+user-00035, 12 requests: new new new new new new new new new new new new
+user-00000, 12 requests: old old old old old old old old old old old old
+
+## step 2c: deliberately broken: the rule buckets by request id instead of user id
+$ jq -c '.flags["search-new-engine"].targeting' current.json
+probe count -users 10000
+probe same -user user-00035 -n 100
+{"fractional":[{"var":"requestId"},["on",5],["off",95]]}
+users=10000 old=9503 new=497
+user-00035, 100 requests: old old old old old old old old old old old old old old old old old old old old old old old old old old old old old new old old old old old old old old old old old old old old new old old old old old old new old new old old old old old old old old old old old old old old old old old old old old old old old old old old old old old old old old old new old old new old old old old old old old old old
+
+## step 2d: back to the user id, and from 5 to 25 percent
+$ probe count -users 10000 -list > quarter.txt; wc -l < quarter.txt
+printf 'in at 5 percent and not at 25: '; comm -23 five.txt quarter.txt | wc -l
+2551
+in at 5 percent and not at 25: 0
+
+## step 2e: deliberately broken: the same 25 percent with the variants written in the other order
+$ probe count -users 10000 -list > swapped.txt; wc -l < swapped.txt
+printf 'in at 5 percent and still in: '; comm -12 five.txt swapped.txt | wc -l
+2450
+in at 5 percent and still in: 0
+
+## step 3a: how long a ConfigMap change takes to reach users (times from kubectl apply)
+run 1: file changed in the flagd Pod after 57.2s, SDK had the new rules after 57.2s, first new answer after 57.3s
+run 2: file changed in the flagd Pod after 54.8s, SDK had the new rules after 54.8s, first old answer after 54.8s
+run 3: file changed in the flagd Pod after 67.7s, SDK had the new rules after 67.7s, first new answer after 67.8s
+run 4: file changed in the flagd Pod after 36.7s, SDK had the new rules after 36.7s, first old answer after 36.7s
+run 5: file changed in the flagd Pod after 65.8s, SDK had the new rules after 65.8s, first new answer after 65.8s
+
+## step 3b: the same change, with an annotation on the flagd Pod right after the apply
+run 1: file changed in the flagd Pod after 0.3s, SDK had the new rules after 0.3s, first old answer after 0.4s
+run 2: file changed in the flagd Pod after 0.3s, SDK had the new rules after 0.3s, first new answer after 0.4s
+run 3: file changed in the flagd Pod after 0.4s, SDK had the new rules after 0.4s, first old answer after 0.4s
+
+## step 3c: deliberately broken: the flag file mounted with subPath
+$ echo "Git and the ConfigMap are at revision $REV."
+probe ofrep -url http://flagd:8016
+probe ofrep -url http://flagd-subpath:8016
+Git and the ConfigMap are at revision 18.
+{"value":true,"key":"search-new-engine","reason":"TARGETING_MATCH","variant":"on","metadata":{"owner":"team-search","purpose":"Roll out the indexed search engine in place of the substring scan.","remove_by":"2027-03-31","revision":"18"}}
+{"value":false,"key":"search-new-engine","reason":"STATIC","variant":"off","metadata":{"owner":"team-search","purpose":"Roll out the indexed search engine in place of the substring scan.","remove_by":"2027-03-31","revision":"1"}}
+
+## step 4a: the flag service goes down while the service is running
+$ same_for books books-rpc
+k scale deploy/flagd --replicas=0
+sleep 20
+same_for books books-rpc
+books:         user-00001, 6 requests: new new new new new new
+books-rpc:     user-00001, 6 requests: new new new new new new
+deployment.apps/flagd scaled
+books:         user-00001, 6 requests: new new new new new new
+books-rpc:     user-00001, 6 requests: old old old old old old
+
+$ probe metrics -url http://books-rpc:8080 | grep evaluations
+k logs deploy/books-rpc | grep 'flags:'
+k logs deploy/books | grep 'flags:' | tail -3
+feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="CACHED",variant="on"} 5
+feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="STATIC",variant="on"} 1
+feature_flag_evaluations_total{error_code="",flag="search-new-engine",reason="TARGETING_MATCH",variant="on"} 6
+feature_flag_evaluations_total{error_code="GENERAL",flag="search-enabled",reason="ERROR",variant=""} 6
+feature_flag_evaluations_total{error_code="GENERAL",flag="search-new-engine",reason="ERROR",variant=""} 6
+2027/01/01 20:37:55.198061 flags: PROVIDER_READY Provider initialization successful []
+2027/01/01 20:37:57.633316 flags: PROVIDER_STALE connection error []
+2027/01/01 20:38:07.632423 flags: PROVIDER_ERROR grace period expired []
+2027/01/01 20:37:57.627523 flags: PROVIDER_STALE connection error []
+2027/01/01 20:38:07.627642 flags: PROVIDER_ERROR provider error []
+2027/01/01 20:38:22.633272 flags: PROVIDER_STALE connection error []
+
+## step 4b: the program starts while the flag service is down
+$ k rollout restart deploy/books >/dev/null; ready books books-kill
+sleep 25
+k get pods -l 'app.kubernetes.io/name in (books,books-startup,books-kill)'
+NAME                             READY   STATUS             RESTARTS      AGE
+books-6f775b67dc-9bg7v           1/1     Running            0             26s
+books-kill-6fb8fb95d-lpgj7       1/1     Running            0             26s
+books-startup-748db464b5-zt4gr   0/1     CrashLoopBackOff   2 (12s ago)   26s
+
+$ k logs deploy/books-startup --previous 2>/dev/null | grep -v '^[{[:space:]]' | tail -3
+2027/01/01 20:38:38.137395 flags: PROVIDER_ERROR Provider initialization failed: provider initialization deadline exceeded (500ms) []
+2027/01/01 20:38:38.137689 flag provider: failed to initialize default provider "flagd": provider initialization deadline exceeded (500ms)
+
+$ same_for books books-kill
+probe metrics -url http://books:8080 | grep evaluations
+books:         user-00001, 6 requests: old old old old old old
+books-kill:    user-00001, 6 requests: off off off off off off
+feature_flag_evaluations_total{error_code="FLAG_NOT_FOUND",flag="search-enabled",reason="ERROR",variant=""} 6
+feature_flag_evaluations_total{error_code="FLAG_NOT_FOUND",flag="search-new-engine",reason="ERROR",variant=""} 6
+
+## step 4c: the flag service comes back; nothing is restarted
+books answered from the new engine again 2.0s after flagd was scaled up
+
+## step 4d: search is switched off by its kill switch, and then the flag service goes down
+$ same_for books books-rpc
+k scale deploy/flagd --replicas=0
+sleep 25
+same_for books books-rpc
+k get pods -l app.kubernetes.io/name=flagd
+sleep 60
+same_for books books-rpc
+books:         user-00001, 6 requests: off off off off off off
+books-rpc:     user-00001, 6 requests: off off off off off off
+deployment.apps/flagd scaled
+books:         user-00001, 6 requests: off off off off off off
+books-rpc:     user-00001, 6 requests: old old old old old old
+No resources found in p15-08-flags namespace.
+books:         user-00001, 6 requests: off off off off off off
+books-rpc:     user-00001, 6 requests: old old old old old old
+
+$ k logs deploy/books-rpc | grep 'flags:'
+probe metrics -url http://books-rpc:8080 | grep 'evaluations.*search-enabled'
+2027/01/01 20:38:55.845234 flags: PROVIDER_ERROR Provider initialization failed: provider initialization deadline exceeded (500ms) []
+2027/01/01 20:38:56.378693 flags: PROVIDER_READY  []
+2027/01/01 20:39:05.036877 flags: PROVIDER_STALE connection error []
+2027/01/01 20:39:15.037261 flags: PROVIDER_ERROR grace period expired []
+feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="CACHED",variant="off"} 6
+feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="STATIC",variant="off"} 1
+feature_flag_evaluations_total{error_code="GENERAL",flag="search-enabled",reason="ERROR",variant=""} 12
+
+## step 5a: a wrong type: the variants are strings, the code asks for a boolean
+$ probe same
+errors_metric
+user-00001, 12 requests: old old old old old old old old old old old old
+feature_flag_evaluations_total{error_code="TYPE_MISMATCH",flag="search-new-engine",reason="ERROR",variant="on"} 12
+
+revert applied; first answer from the new engine after 67.4s
+
+## step 5b: a variant that does not exist: the rule returns "onn"
+$ probe same
+errors_metric
+user-00001, 12 requests: old old old old old old old old old old old old
+feature_flag_evaluations_total{error_code="GENERAL",flag="search-new-engine",reason="ERROR",variant=""} 12
+feature_flag_evaluations_total{error_code="TYPE_MISMATCH",flag="search-new-engine",reason="ERROR",variant="on"} 679
+
+revert applied; first answer from the new engine after 57.1s
+
+## step 5c: a broken file: the last 30 bytes are missing
+$ k logs deploy/flagd | grep 'error setting state' | tail -1 | cut -c1-200
+probe same
+probe metrics -url http://books:8080 | grep -c 'reason="ERROR"'
+probe metrics -url http://flagd:8014 | grep -o '^feature_flag_flagd_sync[a-z_]*' | sort -u
+k get pods -l app.kubernetes.io/name=flagd
+2027-01-01T20:43:59.434Z    error   runtime/runtime.go:141  error setting state: failed to unmarshal JSON string: unexpected EOF    {"component": "runtime"}
+user-00001, 12 requests: new new new new new new new new new new new new
+0
+feature_flag_flagd_sync_client_flag_config_last_received_timestamp_seconds
+feature_flag_flagd_sync_client_flag_config_received_total
+feature_flag_flagd_sync_server_active_streams
+feature_flag_flagd_sync_server_stream_duration_seconds_bucket
+feature_flag_flagd_sync_server_stream_duration_seconds_count
+feature_flag_flagd_sync_server_stream_duration_seconds_sum
+NAME                     READY   STATUS    RESTARTS   AGE
+flagd-66f6c98896-v7r67   1/1     Running   0          3m19s
+
+## step 5d: the flagd Pod is replaced while the file is still broken
+$ k delete pod -l app.kubernetes.io/name=flagd --wait=true
+sleep 20
+k get pods -l app.kubernetes.io/name=flagd
+probe same
+pod "flagd-66f6c98896-v7r67" deleted from p15-08-flags namespace
+NAME                     READY   STATUS    RESTARTS   AGE
+flagd-66f6c98896-kpk2d   0/1     Running   0          22s
+user-00001, 12 requests: new new new new new new new new new new new new
+
+## step 5e: deliberately broken: the same, with the readiness probe removed
+$ k patch deploy/flagd --type=json -p '[{"op":"remove","path":"/spec/template/spec/containers/0/readinessProbe"}]'
+ready flagd; sleep 20
+probe same
+errors_metric
+deployment.apps/flagd patched
+user-00001, 12 requests: old old old old old old old old old old old old
+feature_flag_evaluations_total{error_code="FLAG_NOT_FOUND",flag="search-new-engine",reason="ERROR",variant=""} 12
+
+revert applied; first answer from the new engine after 48.3s
+
+## step 5f: the alert on reason="ERROR", tested with promtool
+$ cat "$SRC/alerts.yaml"
+(cd "$SRC" && promtool check rules alerts.yaml && promtool test rules alerts_test.yaml)
+groups:
+  - name: feature-flags
+    rules:
+      # A flag that cannot be read gives the code's default without failing any
+      # request, so nothing else will say so. A wrong type, a missing variant, a
+      # deleted flag and a provider with no flags all end in reason ERROR.
+      - alert: FlagEvaluationErrors
+        expr: sum by (flag, error_code) (rate(feature_flag_evaluations_total{reason="ERROR"}[5m])) > 0
+        for: 2m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.flag }} is answering with the code default ({{ $labels.error_code }})"
+Checking alerts.yaml
+  SUCCESS: 1 rules found
+
+Processing test file: alerts_test.yaml
+  SUCCESS
+
+
+## step 6a: the new engine has a fault for some queries; half the users are on it
+$ probe load -for 10s
+probe metrics -url http://books:8080 | grep -E '^books_search|search-new-engine'
+requests=1000 old=494 new=408 new-error=98
+books_search_total{engine="new",outcome="error"} 98
+books_search_total{engine="new",outcome="ok"} 408
+books_search_total{engine="old",outcome="ok"} 494
+feature_flag_evaluations_total{error_code="",flag="search-new-engine",reason="TARGETING_MATCH",variant="off"} 494
+feature_flag_evaluations_total{error_code="",flag="search-new-engine",reason="TARGETING_MATCH",variant="on"} 506
+
+## step 6b: time from "switch the flag off" to the last failed request, 2 replicas
+run 1, flag: last failed request 53.9s after the command
+run 2, flag: last failed request 49.3s after the command
+run 3, flag: last failed request 72.5s after the command
+run 4, flag: last failed request 38.3s after the command
+run 5, flag: last failed request 18.2s after the command
+
+## step 6c: the same with the annotation after the apply
+run 1, flag-nudged: last failed request 5.3s after the command
+run 2, flag-nudged: last failed request 0.3s after the command
+run 3, flag-nudged: last failed request 0.4s after the command
+
+## step 6d: the same fault released without a flag (image v2), removed with rollout undo
+run 1, undo: last failed request 11.1s after the command
+run 2, undo: last failed request 2.6s after the command
+run 3, undo: last failed request 2.6s after the command
+run 4, undo: last failed request 2.7s after the command
+run 5, undo: last failed request 2.7s after the command
+
+## step 7: the flag changes while requests are in flight (200 ms between the two stages)
+$ echo "read once:  $(cat once.txt)"
+echo "read twice: $(cat twice.txt)"
+read once:  requests=4500 old=3061 new=1153 new-error=286
+read twice: requests=4500 old=3002 new=1106 mixed=106 new-error=286
+
+## step 8: the check a build runs on the flag file and the code
+$ lint . flags.json
+flaglint: ok
+exit=0
+
+$ lint . flags.json -today 2027-06-01
+search-new-engine: remove_by 2027-03-31 has passed
+exit status 1
+exit=1
+
+$ lint . "$work/no-owner.json"
+search-new-engine: no owner
+search-new-engine: no purpose
+exit status 1
+exit=1
+
+$ lint . "$work/missing.json"
+search-enabled: the code reads it and the file lacks it
+exit status 1
+exit=1
+
+$ lint . "$work/unused.json"
+old-banner: no code reads it
+exit status 1
+exit=1
+
+$ lint . "$work/wrong-type.json"
+search-new-engine: variant "off" is not a boolean
+search-new-engine: variant "on" is not a boolean
+exit status 1
+exit=1
+
+## step 9a: deliberately in the wrong order: the flag is deleted while the code still reads it
+$ probe count -users 1000
+users=1000 new=1000
+
+$ probe count -users 1000
+errors_metric
+users=1000 old=1000
+feature_flag_evaluations_total{error_code="FLAG_NOT_FOUND",flag="search-new-engine",reason="ERROR",variant=""} 1000
+
+## step 9b: the right order. First the branch is deleted from the code
+$ diff -u "$SRC/rollout.go" "$work/v2/rollout.go" | tail -n +3
+@@ -9,7 +9,6 @@
+ // The flag keys. flaglint reads these constants and compares them with
+ // flags.json.
+ const (
+-   FlagNewEngine     = "search-new-engine"
+    FlagSearchEnabled = "search-enabled"
+ )
+ 
+@@ -37,10 +36,7 @@
+ // Engine picks the engine for one request. The default is false: a flag that
+ // cannot be read never exposes the new code.
+ func (f *Flags) Engine(ctx context.Context, r Request) Engine {
+-   if f.client.Boolean(ctx, FlagNewEngine, false, r.evaluation()) {
+-       return New
+-   }
+-   return Old
++   return New
+ }
+ 
+ // SearchEnabled is the kill switch. Its default is true, so that losing the flag
+
+$ lint "$work/v2" flags.json
+search-new-engine: no code reads it
+exit status 1
+exit=1
+
+$ lint "$work/v2" "$work/retiring.json"
+flaglint: ok
+exit=0
+
+## step 9c: then the release, and only when no old Pod is left, the flag
+$ k set image deploy/books app="$V2" && ready books
+probe count -users 1000
+deployment.apps/books image updated
+users=1000 new=1000
+
+$ probe count -users 1000
+probe metrics -url http://books:8080 | grep evaluations
+users=1000 new=1000
+feature_flag_evaluations_total{error_code="",flag="search-enabled",reason="STATIC",variant="on"} 2000
+
+$ lint "$work/v2" "$work/removed.json"
+flaglint: ok
+exit=0
+
+## footprint: the node container and its memory pressure, with the lab deployed
+$ k get pods --no-headers
+docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$cluster-control-plane"
+docker exec "$cluster-control-plane" cat /proc/pressure/memory
+books-5444f847cc-tcbwb           1/1   Running   0     20s
+driver-78589f7549-d9d4c          1/1   Running   0     28m
+flagd-66f6c98896-t5d97           1/1   Running   0     13m
+flagd-subpath-7b59845ccf-vznbm   1/1   Running   0     28m
+bookstore-control-plane 726.1MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=350
+full avg10=0.00 avg60=0.00 avg300=0.00 total=154
+
+lab finished, checks failed: 0

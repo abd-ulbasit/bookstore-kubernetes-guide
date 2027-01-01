@@ -1,0 +1,25 @@
+{
+  "$schema": "https://flagd.dev/schema/v0/flags.json",
+  "flags": {
+    "search-new-engine": {
+      "state": "ENABLED",
+      "variants": { "on": true, "off": false },
+      "defaultVariant": "off",
+      "metadata": {
+        "owner": "team-search",
+        "purpose": "Roll out the indexed search engine in place of the substring scan.",
+        "remove_by": "2027-03-31"
+      }
+    },
+    "search-enabled": {
+      "state": "ENABLED",
+      "variants": { "on": true, "off": false },
+      "defaultVariant": "on",
+      "metadata": {
+        "owner": "team-search",
+        "purpose": "Kill switch: turn book search off when it harms the rest of the shop.",
+        "remove_by": "2027-12-31"
+      }
+    }
+  }
+}

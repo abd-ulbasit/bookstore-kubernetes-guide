@@ -1,0 +1,54 @@
+apiVersion: v1
+kind: Service
+metadata: { name: books, namespace: p15-08-flags }
+spec:
+  selector: { app.kubernetes.io/name: books }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: books, namespace: p15-08-flags }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app.kubernetes.io/name: books } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: books, role: app }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: app
+          image: p15-08/flags:v1 # built by the lab and loaded into kind
+          imagePullPolicy: Never
+          args: ["serve"]
+          # Keep serving while the Service stops sending here.
+          lifecycle:
+            preStop:
+              sleep: { seconds: 3 }
+          env:
+            - { name: FLAGD_RESOLVER, value: "in-process" }
+            - { name: FLAGD_HOST, value: "flagd" }
+            - { name: FLAGD_PORT, value: "8015" }
+            # more
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            tcpSocket: { port: 8080 }
+            periodSeconds: 1
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}
