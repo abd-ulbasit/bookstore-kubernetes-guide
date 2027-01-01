@@ -15,7 +15,7 @@
 # remote Docker engine. Nothing reaches a cloud; it downloads tools, Go modules
 # and images from their public sources.
 #
-# Needs docker, curl, jq and about 10 GB of free disk; Linux amd64 or macOS
+# Needs docker, curl, jq and a few GB of free disk; Linux amd64 or macOS
 # arm64. Every tool is downloaded at a pinned release and checked against the
 # SHA-256 the project publishes.
 #
