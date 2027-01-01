@@ -16,7 +16,8 @@
 #   7  a code change with 30 orders open: broken, patched, replay test, versioning
 #   8  rollout, server down, backlog, retention, restored backup, shard count
 #   9  what the history holds, and a payload codec
-#   10 who can reach the server, before and after a NetworkPolicy
+#   10 who can reach the server, before and after a NetworkPolicy; the schema
+#      upgrade under that policy
 #   11 "Rebuild it": the acceptance checks, as shipped and with the answer
 #
 # It creates namespaces p20-08-temporal, p20-08-shop and p20-08-other (all
@@ -116,7 +117,14 @@ YAML
 # app NAME REPLICAS ARGS-JSON [ENV-JSON]: one Deployment of the program. It
 # needs no ServiceAccount token: it never calls the Kubernetes API.
 app() {
-  local name=$1 replicas=$2 args=$3 envs=${4:-[]}
+  local name=$1 replicas=$2 args=$3 envs=${4:-[]} keymount="" keyvolume=""
+  # The codec key goes to the Pods that start and run workflows, and no other:
+  # an optional Secret that appears later is projected into running Pods.
+  case $name in
+    client|worker*)
+      keymount='- {name: codec, mountPath: /etc/codec, readOnly: true}'
+      keyvolume='- {name: codec, secret: {secretName: codec-key, optional: true, defaultMode: 0440}}' ;;
+  esac
   cat >"$name.yaml" <<YAML
 apiVersion: apps/v1
 kind: Deployment
@@ -154,12 +162,11 @@ spec:
             limits: {memory: 256Mi}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
-            - {name: codec, mountPath: /etc/codec, readOnly: true}
+            $keymount
       volumes:
         - name: tmp
           emptyDir: {}
-        - name: codec
-          secret: {secretName: codec-key, optional: true, defaultMode: 0440}
+        $keyvolume
 YAML
   kubectl apply -f "$name.yaml" >/dev/null || fail "apply $name"
 }
@@ -177,6 +184,87 @@ spec:
 YAML
 }
 
+# The shop's namespace: nothing in or out but what the program uses. naive is
+# step 1's service without an engine; worker-v1 and -v2 are step 7e's.
+shop_policies() {
+  cat >shop-policy.yaml <<YAML
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: $SHOP}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: dns, namespace: $SHOP}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: program, namespace: $SHOP}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [client, worker, worker-v1, worker-v2]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: $TNS}
+          podSelector:
+            matchLabels: {app: temporal}
+      ports: [{port: 7233}]
+    - to:
+        - podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: [provider, naive]}
+      ports: [{port: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: naive, namespace: $SHOP}
+spec:
+  podSelector:
+    matchLabels: {app: naive}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: client}
+      ports: [{port: 8080}]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: provider}
+      ports: [{port: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: provider, namespace: $SHOP}
+spec:
+  podSelector:
+    matchLabels: {app: provider}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: [client, naive, worker, worker-v1, worker-v2]}
+      ports: [{port: 8080}]
+YAML
+  kubectl apply -f shop-policy.yaml >/dev/null || fail "shop NetworkPolicy"
+}
+
 setup_shop() {
   echo "## set up: the image (gofmt, vet and the tests with the race detector run in it)"
   run <<'CMD'
@@ -185,6 +273,7 @@ CMD
   docker image inspect $IMAGE >/dev/null 2>&1 || fail "the image was not built"
   kind load docker-image $IMAGE --name "$CLUSTER" >/dev/null 2>&1 || fail "kind load"
   ns $SHOP
+  shop_policies
   app provider 1 '["provider"]'
   service provider $SHOP 8080
   app client 1 '["idle"]'
@@ -833,7 +922,7 @@ YAML
   echo "## step 9a: what the database and the UI hold"
   run <<'CMD'
 shop drive -prefix pii -n 1 -customer "Grace Hopper" -card declined -ship-after -1s
-wait_done pii- 60
+wait_done pii- 180
 echo "history rows holding the name: $(name_rows 'Grace Hopper')"
 ui_history pii-001 | grep -o 'card declined for [A-Za-z ]*' | head -1
 ui_history pii-001 | jq -r "$INPUT"
@@ -911,8 +1000,11 @@ calls sec-001
 status sec-002
 calls sec-002
 CMD
-  # Only the program's Pods and the operator reach the server; only the server,
-  # the schema job reach the database.
+  # Only the program's Pods and the operator reach the server; only the server
+  # and the schema Job reach the database. Both ends of a connection need a
+  # rule. upgrade.yaml is the schema Job with only its upgrade commands.
+  sed -e 's/name: schema, namespace/name: schema-upgrade, namespace/' \
+    -e '/create-database/d' -e '/setup-schema/d' schema.yaml >upgrade.yaml
   cat >policy.yaml <<YAML
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -975,6 +1067,19 @@ spec:
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
+metadata: {name: schema, namespace: $TNS}
+spec:
+  podSelector:
+    matchLabels: {app: schema}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: postgres}
+      ports: [{port: 5432}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
 metadata: {name: operators, namespace: $TNS}
 spec:
   podSelector:
@@ -996,6 +1101,13 @@ kubectl -n $SHOP exec deploy/client -- fulfilment drive -prefix closed -n 1 -shi
 wait_done closed- 90
 calls closed-001
 CMD
+  echo "## step 10c: the schema upgrade still reaches the database"
+  run <<'CMD'
+kubectl apply -f upgrade.yaml
+kubectl -n $TNS wait --for=condition=complete job/schema-upgrade --timeout=120s
+CMD
+  kubectl -n $TNS wait --for=condition=complete job/schema-upgrade --timeout=1s >/dev/null 2>&1 ||
+    { kubectl -n $TNS logs job/schema-upgrade | tail -20; fail "the schema upgrade cannot reach the database"; }
 }
 
 step11() {

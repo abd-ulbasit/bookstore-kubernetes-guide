@@ -1,9 +1,14 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/testsuite"
 )
 
 func TestAKeyMakesASecondChargeHarmless(t *testing.T) {
@@ -45,4 +50,38 @@ func TestDeclinedIsNotRetryable(t *testing.T) {
 	defer s.Close()
 	err := (&Activities{Provider: s.URL, HTTP: http.DefaultClient}).ChargeCard(t.Context(), Input{ID: "o-1", Card: cardDeclined})
 	appError(t, err, errDeclined)
+	var app *temporal.ApplicationError
+	if !errors.As(err, &app) || !app.NonRetryable() {
+		t.Fatalf("a declined card would be retried: %v", err)
+	}
+}
+
+// The alert goes to the same provider that fails the refund. A provider that is
+// down at attempt 5 must not swallow it.
+func TestAlertIsSentAgainUntilItArrives(t *testing.T) {
+	p := newProvider(0, 0)
+	h := p.handler()
+	var refunds atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/"+opRefund {
+			if refunds.Add(1) == alertAfter+2 {
+				h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/repair", nil))
+			}
+		}
+		down := refunds.Load() <= alertAfter
+		if down && (r.URL.Path == "/"+opRefund || r.URL.Path == "/"+opAlert) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))
+	defer s.Close()
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterActivity(activities(s.URL, false))
+	env.ExecuteWorkflow(Flow{V1}.Order, Input{ID: "o-1", Card: cardRefundFails})
+	appError(t, env.GetWorkflowError(), errNeverSent)
+	if got, _ := p.summary("o-"); got.Refunded != 1 || got.Alerts != 1 {
+		t.Fatalf("refunds = %d, alerts = %d, want 1 and 1", got.Refunded, got.Alerts)
+	}
 }

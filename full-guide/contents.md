@@ -443,6 +443,7 @@ what it only cites:
 - [20.05: Make it faster and prove it](20-services-behind-the-platform/05-make-it-faster-and-prove-it.md)
 - [20.06: Changing and reviewing code you did not write](20-services-behind-the-platform/06-changing-and-reviewing-code-you-did-not-write.md)
 - [20.07: Running a message pipeline from the consumer side](20-services-behind-the-platform/07-running-a-message-pipeline-from-the-consumer-side.md)
+- [20.08: A process that takes days: durable workflows with Temporal](20-services-behind-the-platform/08-a-process-that-takes-days.md)
 
 ## Appendix
 - [A: kubectl cheatsheet](appendix/A-kubectl-cheatsheet.md)

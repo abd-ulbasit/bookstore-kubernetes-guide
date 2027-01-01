@@ -1,7 +1,7 @@
 # Runner recording for 20-services-behind-the-platform/08-a-process-that-takes-days.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53189984325 (attempt 1)
-# Commit: ca905ea63b605be5d67d5eef884f71c0a8f3acdd
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53201414419 (attempt 1)
+# Commit: 73fdeb89100d47c45529b011c25778a0c57870fc
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
@@ -15,15 +15,15 @@
 #
 ## set up: the image (gofmt, vet and the tests with the race detector run in it)
 $ docker build -q -t $IMAGE "$SRC"
-sha256:833e11ff6d45e191b41363d5ba5a95eccda318d5362a734f98256f1c50f80092
+sha256:8f14fddde1d45bfd542685a89904c327be5a74ed40c6b0e65cc7279f37c5f342
 
 ## set up: PostgreSQL, the schema, the server and an operator Pod
 $ kubectl -n $TNS get deploy,job
 tp operator cluster health
 NAME                       READY   UP-TO-DATE   AVAILABLE   AGE
-deployment.apps/admin      1/1     1            1           20s
-deployment.apps/postgres   1/1     1            1           35s
-deployment.apps/temporal   1/1     1            1           20s
+deployment.apps/admin      1/1     1            1           19s
+deployment.apps/postgres   1/1     1            1           36s
+deployment.apps/temporal   1/1     1            1           19s
 
 NAME               STATUS     COMPLETIONS   DURATION   AGE
 job.batch/schema   Complete   1/1           9s         29s
@@ -39,9 +39,9 @@ kill 1 of app=naive (SIGKILL)
 kill 2 of app=naive (SIGKILL)
 kill 3 of app=naive (SIGKILL)
 kill 4 of app=naive (SIGKILL)
-placed=50 shipped_accepted=17 shipped_unknown=33 errors=0
-orders=50 reserved=50 charges=47 charge_requests=47 finished=17 refunds=0 released=0
-charged_not_finished=30 stock_held=33 charged_twice=0 alerts=0
+placed=50 shipped_accepted=16 shipped_unknown=34 errors=0
+orders=50 reserved=50 charges=48 charge_requests=48 finished=16 refunds=0 released=0
+charged_not_finished=32 stock_held=34 charged_twice=0 alerts=0
 first stuck: naive-005 naive-006 naive-007
 
 ## step 2a: the same process as a workflow, both workers killed the same way
@@ -66,7 +66,7 @@ wait_done keyed- 90
 summary keyed-
 calls keyed-001
 placed=10 shipped_accepted=10 shipped_unknown=0 errors=0
-no run with prefix keyed- is open (waited 3 s)
+no run with prefix keyed- is open (waited 4 s)
 orders=10 reserved=10 charges=10 charge_requests=20 finished=10 refunds=0 released=0
 charged_not_finished=0 stock_held=0 charged_twice=0 alerts=0
 keyed-001: reserve=1/1 charge=1/2 ship=1/1 finish=1/1
@@ -77,7 +77,7 @@ wait_done nokey- 90
 summary nokey-
 calls nokey-001
 placed=10 shipped_accepted=10 shipped_unknown=0 errors=0
-no run with prefix nokey- is open (waited 4 s)
+no run with prefix nokey- is open (waited 3 s)
 orders=10 reserved=10 charges=20 charge_requests=20 finished=10 refunds=0 released=0
 charged_not_finished=0 stock_held=0 charged_twice=10 alerts=0
 nokey-001: reserve=1/1 charge=2/2 ship=1/1 finish=1/1
@@ -186,7 +186,7 @@ wait_done t4hang- 90
 attempts t4hang-001 | grep Charge
 calls t4hang-001
 placed=1 shipped_accepted=1 shipped_unknown=0 errors=0
-no run with prefix t4hang- is open (waited 3 s)
+no run with prefix t4hang- is open (waited 4 s)
 ChargeCard attempt=2 after=activity StartToClose timeout
 t4hang-001: reserve=1/1 charge=1/2 ship=1/1 finish=1/1
 
@@ -197,8 +197,8 @@ workers killed 5 s into a 20 s booking
   Type                BookShipment
   State               Started
   Attempt             2
-  LastStartedTime     3 seconds ago
-parcel booked 27 s after the kill
+  LastStartedTime     6 seconds ago
+parcel booked 22 s after the kill
 
 ## step 4d (deliberate): the same with no heartbeat; only Start-To-Close (2 min) is left
 $ kill_booking t4nobeat-001 -no-heartbeat
@@ -207,8 +207,8 @@ workers killed 5 s into a 20 s booking
   Type                BookShipment
   State               Started
   Attempt             1
-  LastStartedTime     14 seconds ago
-parcel booked 137 s after the kill
+  LastStartedTime     13 seconds ago
+parcel booked 136 s after the kill
 
 $ shop drive -prefix t4beat -n 1 -ship-only -ship-after 0s
 shop drive -prefix t4nobeat -n 1 -ship-only -ship-after 0s
@@ -222,7 +222,7 @@ $ shop drive -prefix u5decl -n 5 -card declined -ship-after -1s
 wait_done u5decl- 60
 summary u5decl-
 placed=5 shipped_accepted=0 shipped_unknown=0 errors=0
-no run with prefix u5decl- is open (waited 3 s)
+no run with prefix u5decl- is open (waited 4 s)
 orders=5 reserved=5 charges=0 charge_requests=5 finished=0 refunds=0 released=5
 charged_not_finished=0 stock_held=0 charged_twice=0 alerts=0
 
@@ -257,10 +257,10 @@ placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
   Attempt             8
   MaximumAttempts     0
   LastFailure         {"message":"refund: 503 Service Unavailable: Service Unavailable","source":"GoSDK","applicationFailureInfo":{}}
-u5ref-001: reserve=1/1 charge=1/1 ship=1/1 unship=1/1 refund=0/7 alert=1/1
-time=2027-01-01T19:58:47.171Z level=ERROR msg="refund keeps failing, telling a person" Namespace=bookstore TaskQueue=fulfilment WorkerID=1@worker-78b585f4f8-wx76k@ ActivityID=34 ActivityType=RefundCar
-no run with prefix u5ref- is open (waited 9 s)
-u5ref-001: reserve=1/1 charge=1/1 ship=1/1 unship=1/1 refund=1/8 release=1/1 alert=1/1
+u5ref-001: reserve=1/1 charge=1/1 ship=1/1 unship=1/1 refund=0/7 alert=1/3
+time=2027-01-01T21:33:01.538Z level=ERROR msg="refund keeps failing, telling a person" Namespace=bookstore TaskQueue=fulfilment WorkerID=1@worker-86454c976c-n74rc@ ActivityID=34 ActivityType=RefundCar
+no run with prefix u5ref- is open (waited 13 s)
+u5ref-001: reserve=1/1 charge=1/1 ship=1/1 unship=1/1 refund=1/8 release=1/1 alert=1/3
 
 ## step 6a: a timer; nothing reports shipped within 15 s
 $ shop drive -prefix wait -n 1 -ship-after -1s -ship-within 15s
@@ -273,7 +273,7 @@ placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
 21  WORKFLOW_TASK_STARTED   
 22  WORKFLOW_TASK_COMPLETED 
 23  TIMER_STARTED   
-no run with prefix wait- is open (waited 9 s)
+no run with prefix wait- is open (waited 10 s)
 23  TIMER_STARTED   
 24  TIMER_FIRED 
 46  WORKFLOW_EXECUTION_FAILED   
@@ -283,7 +283,7 @@ wait-001: reserve=1/1 charge=1/1 ship=1/1 unship=1/1 refund=1/1 release=1/1
 $ docker run --rm p20-08/tools:1 sh -c 'go test -count=1 -run "ThreeDays|NeverShipped" -v . 2>&1 | grep -E "^(---|ok|FAIL)"'
 --- PASS: TestShippedAfterThreeDays (0.00s)
 --- PASS: TestNeverShippedIsUndoneNewestFirst (0.00s)
-ok      github.com/bookstore-platform/fulfilment    0.014s
+ok      github.com/bookstore-platform/fulfilment    0.012s
 
 ## step 7a: 30 orders wait for the warehouse; save three histories
 $ shop drive -prefix chg -n 30 -every 100ms -ship-after -1s
@@ -310,8 +310,8 @@ tp workflow show -w chg-001 -o json | jq -r '[.events[] | select(.eventType=="EV
 summary chg-
 placed=0 shipped_accepted=30 shipped_unknown=0 errors=0
 open: 30
-  Status   WorkflowId  Type     StartTime  
-  Running  chg-001     Order  2 minutes ago
+  Status   WorkflowId  Type    StartTime  
+  Running  chg-001     Order  1 minute ago
 WORKFLOW_TASK_FAILED_CAUSE_NON_DETERMINISTIC_ERROR
 [TMPRL1100] During replay, a matching Timer command was expected in history event position 23. However, the replayed code did not produce that. Possible causes are nondeterministic workflow definition code, or an incompatible change in the workflow definition.
 orders=30 reserved=30 charges=30 charge_requests=30 finished=0 refunds=0 released=0
@@ -325,7 +325,7 @@ shop drive -prefix after -n 1 -ship-after 2s
 wait_done after- 60
 calls chg-001
 calls after-001
-no run with prefix chg- is open (waited 13 s)
+no run with prefix chg- is open (waited 16 s)
 orders=30 reserved=30 charges=30 charge_requests=30 finished=30 refunds=0 released=0
 charged_not_finished=0 stock_held=0 charged_twice=0 alerts=0
 placed=1 shipped_accepted=1 shipped_unknown=0 errors=0
@@ -349,7 +349,7 @@ tp worker deployment describe --name fulfilment | sed -n '/Version Summaries/,$p
 Successfully set the current worker deployment version
 placed=10 shipped_accepted=10 shipped_unknown=0 errors=0
 placed=0 shipped_accepted=10 shipped_unknown=0 errors=0
-no run with prefix pin- is open (waited 4 s)
+no run with prefix pin- is open (waited 3 s)
 no run with prefix newv- is open (waited 0 s)
 pin-001: reserve=1/1 charge=1/1 ship=1/1 finish=1/1
 newv-001: reserve=1/1 fraud=1/1 charge=1/1 ship=1/1 finish=1/1
@@ -395,15 +395,15 @@ summary during-
 placed=10 shipped_accepted=0 shipped_unknown=0 errors=0
 placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
 deployment.apps/temporal scaled
-pod/temporal-6479cbdcd-rxpvv condition met
+pod/temporal-6479cbdcd-h2wf6 condition met
 -- one start while there is no server:
 Nothing is listening at temporal:7233
 downtimer-001: reserve=1/1 charge=1/1 ship=1/1
 deployment.apps/temporal scaled
-healthy 2 s after the Pod was ready
+healthy 1 s after the Pod was ready
 placed=5 shipped_accepted=5 shipped_unknown=0 errors=0
 placed=0 shipped_accepted=10 shipped_unknown=0 errors=0
-no run with prefix down is open (waited 29 s)
+no run with prefix down is open (waited 25 s)
 no run with prefix during- is open (waited 0 s)
 orders=10 reserved=10 charges=10 charge_requests=10 finished=10 refunds=0 released=0
 charged_not_finished=0 stock_held=0 charged_twice=0 alerts=0
@@ -424,22 +424,22 @@ tp task-queue describe -t fulfilment | grep -A3 'Task Queue Statistics'
 shop drive -prefix back -n 30 -every 100ms -ship-only -ship-after 0s
 wait_done back- 120
 deployment.apps/worker scaled
-pod/worker-77684b8c5c-5jx9x condition met
-pod/worker-77684b8c5c-gp88q condition met
+pod/worker-5bfddb9b9f-c9td2 condition met
+pod/worker-5bfddb9b9f-wcm57 condition met
 placed=30 shipped_accepted=0 shipped_unknown=0 errors=0
 Task Queue Statistics:
     BuildID    TaskQueueType  ApproximateBacklogCount  ApproximateBacklogAge  BacklogIncreaseRate  TasksAddRate  TasksDispatchRate
+  UNVERSIONED  workflow                            30  33.140722436s                   0.45191917    0.45191917                  0
   UNVERSIONED  activity                             0  0s                                       0             0                  0
-  UNVERSIONED  workflow                            30  33.171316765s                    0.5155925     0.5155925                  0
 Pollers:
   BuildID  TaskQueueType  Identity  LastAccessTime  RatePerSecond
 deployment.apps/worker scaled
 Task Queue Statistics:
     BuildID    TaskQueueType  ApproximateBacklogCount  ApproximateBacklogAge  BacklogIncreaseRate  TasksAddRate  TasksDispatchRate
-  UNVERSIONED  workflow                             0  0s                              -0.6465837             0          0.6465837
   UNVERSIONED  activity                             0  0s                                       0             0                  0
+  UNVERSIONED  workflow                             0  0s                             -0.95068467             0         0.95068467
 placed=0 shipped_accepted=30 shipped_unknown=0 errors=0
-no run with prefix back- is open (waited 3 s)
+no run with prefix back- is open (waited 4 s)
 
 ## step 8d: how long a finished run is kept
 $ tp operator namespace describe -n bookstore | grep -i retention
@@ -456,8 +456,8 @@ shop drive -prefix rest -n 2 -ship-only -ship-after 3s
 wait_done rest- 90
 summary rest-
 deployment.apps/worker scaled
-pod/worker-77684b8c5c-cmfck condition met
-pod/worker-77684b8c5c-g59wg condition met
+pod/worker-5bfddb9b9f-t62xq condition met
+pod/worker-5bfddb9b9f-tfl5c condition met
 placed=2 shipped_accepted=0 shipped_unknown=0 errors=0
 backup taken: both orders started, nothing reserved or charged
 deployment.apps/worker scaled
@@ -480,11 +480,11 @@ wait_done rest- 120
 calls rest-001
 calls rest-002
 deployment.apps/temporal scaled
-pod/temporal-6479cbdcd-bmp8r condition met
+pod/temporal-6479cbdcd-l94c2 condition met
 deployment.apps/temporal scaled
 the server believes these are open: 2
 placed=0 shipped_accepted=2 shipped_unknown=0 errors=0
-no run with prefix rest- is open (waited 10 s)
+no run with prefix rest- is open (waited 29 s)
 rest-001: reserve=1/2 charge=1/2 ship=1/2 finish=1/2
 rest-002: reserve=2/2 charge=2/2 ship=2/2 finish=2/2
 
@@ -500,15 +500,15 @@ deployment.apps/temporal env updated
 
 ## step 9a: what the database and the UI hold
 $ shop drive -prefix pii -n 1 -customer "Grace Hopper" -card declined -ship-after -1s
-wait_done pii- 60
+wait_done pii- 180
 echo "history rows holding the name: $(name_rows 'Grace Hopper')"
 ui_history pii-001 | grep -o 'card declined for [A-Za-z ]*' | head -1
 ui_history pii-001 | jq -r "$INPUT"
 placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
-no run with prefix pii- is open (waited 57 s)
+no run with prefix pii- is open (waited 60 s)
 history rows holding the name: 7
 card declined for Grace Hopper
-{"ID":"pii-001","Customer":"Grace Hopper","Card":"declined","BookSeconds":1,"NoHeartbeat":false,"ShipWithin":0,"Placed":"2027-01-01T20:08:08.099622677Z"}
+{"ID":"pii-001","Customer":"Grace Hopper","Card":"declined","BookSeconds":1,"NoHeartbeat":false,"ShipWithin":0,"Placed":"2027-01-01T21:41:53.74559518Z"}
 
 ## step 9b: a payload codec in the client and the workers
 $ shop drive -prefix enc -n 1 -customer "Katherine Johnson" -card declined -ship-after -1s
@@ -523,7 +523,7 @@ placed=1 shipped_accepted=0 shipped_unknown=0 errors=0
 no run with prefix enc- is open (waited 3 s)
 history rows holding the name: 0
 0
-{"metadata":{"encoding":"YmluYXJ5L2VuY3J5cHRlZA=="},"data":"nQLBXPWAGtQqhN5/lfai/2KkD3Nxk9wBMcOMCCc9MUH2K5xSO59hT+tEWv4N
+{"metadata":{"encoding":"YmluYXJ5L2VuY3J5cHRlZA=="},"data":"K5EPrXK2J1If04EsmoaMmslpcHJ0XFuSdLdv6vsz84XWraSqu0Xxo9kiMjMp
 -- still readable:
   WorkflowId            enc-001
   Type                  Order
@@ -571,6 +571,7 @@ networkpolicy.networking.k8s.io/default-deny created
 networkpolicy.networking.k8s.io/dns created
 networkpolicy.networking.k8s.io/server created
 networkpolicy.networking.k8s.io/database created
+networkpolicy.networking.k8s.io/schema created
 networkpolicy.networking.k8s.io/operators created
     ✓ DNS resolved (1 address)
     ? TCP check inconclusive: diagnosis deadline reached
@@ -578,6 +579,12 @@ command terminated with exit code 1
 placed=1 shipped_accepted=1 shipped_unknown=0 errors=0
 no run with prefix closed- is open (waited 4 s)
 closed-001: reserve=1/1 charge=1/1 ship=1/1 finish=1/1
+
+## step 10c: the schema upgrade still reaches the database
+$ kubectl apply -f upgrade.yaml
+kubectl -n $TNS wait --for=condition=complete job/schema-upgrade --timeout=120s
+job.batch/schema-upgrade created
+job.batch/schema-upgrade condition met
 
 ## step 11: rebuild it. The return: the checks fail as shipped, then pass with the sealed answer
 $ bash "$SRC/rebuild/check.sh"; echo "exit=$?"
@@ -602,9 +609,9 @@ exit=0
 $ for n in $NODES; do docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' $n; done
 for n in $NODES; do docker exec $n cat /sys/fs/cgroup/memory.peak | awk '{printf "node cgroup memory peak: %.0f MiB\n", $1/1048576}'; done
 cat /proc/pressure/memory 2>/dev/null || docker exec $(echo $NODES | head -1) cat /proc/pressure/memory
-bookstore-control-plane 1.015GiB / 15.61GiB
-node cgroup memory peak: 2618 MiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1409
-full avg10=0.00 avg60=0.00 avg300=0.00 total=23
+bookstore-control-plane 1022MiB / 15.61GiB
+node cgroup memory peak: 2611 MiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=240
+full avg10=0.00 avg60=0.00 avg300=0.00 total=128
 
 ## done

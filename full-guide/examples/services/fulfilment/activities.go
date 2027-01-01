@@ -74,7 +74,7 @@ func (a *Activities) ChargeCard(ctx context.Context, in Input) error {
 
 func (a *Activities) RefundCard(ctx context.Context, in Input) error {
 	err := a.post(ctx, opRefund, in)
-	if err != nil && activity.IsActivity(ctx) && activity.GetInfo(ctx).Attempt == alertAfter {
+	if err != nil && activity.IsActivity(ctx) && activity.GetInfo(ctx).Attempt >= alertAfter {
 		activity.GetLogger(ctx).Error("refund keeps failing, telling a person", "order", in.ID, "error", err)
 		if aerr := a.post(ctx, opAlert, in); aerr != nil {
 			activity.GetLogger(ctx).Error("alert failed", "error", aerr)

@@ -2,7 +2,7 @@
 
 > A route through the guide for someone who wants to run, debug, extend and
 > scale Kubernetes as a platform engineer, a Kubernetes engineer or an SRE,
-> with GPU inference as the specialism. It places every one of the guide's 199
+> with GPU inference as the specialism. It places every one of the guide's 200
 > chapters in a stage and says why it sits there. Each stage says what you
 > should be able to show when you finish it and gives drills to practise on. A
 > troubleshooting gauntlet of 46 faults, with an on-call shift on one of its
@@ -597,7 +597,7 @@ takes 10.02, 10.07, 10.09, 10.13, 11.12 and Part 15. The cloud route takes
 Part 10 and Part 14. The Go services route takes 05.04, 11.12, 13.06, 15.07,
 18.06, 18.07 and Part 20.
 
-85 chapters, 142,832 lines, 59 labs, about 467.1 hours.
+86 chapters, 145,095 lines, 60 labs, about 474.6 hours.
 
 Security depth, secrets and identity. Read these when security is your
 specialism. 05.00 shows the cluster from the attacker's side.
@@ -735,6 +735,8 @@ services that run on the cluster, and the queries behind them.
   work is in code that someone else, or an agent, wrote.
 - [20.07 Running a message pipeline from the consumer side][c20.07]. The other
   end of a published event: lag, bad messages, replay and shutdown.
+- [20.08 A process that takes days][c20.08]. An order that waits for other
+  companies: crashes, undo and code changes while runs are open.
 
 **Checkpoint.**
 
@@ -863,12 +865,12 @@ six scenarios start from an alert and use what 02.08, 06.01 to 06.03, 06.06,
 Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to 04.03,
 05.01 to 05.04, 05.07, 06.01 to 06.06, 02.07, 02.08, 08.05, 08.07, 11.01,
 11.02, 11.13, 11.14, 11.12, 19.01, 19.02, 13.06, 15.07, 18.06, 18.07, 20.01 to
-20.07, 12.06, 12.15, 12.18, 12.26, 12.27.
+20.08, 12.06, 12.15, 12.18, 12.26, 12.27.
 
 Prerequisites the route omits: 03.06, 05.09, 07.03, 07.05, 08.02, 08.06,
 09.01, 11.04, 11.05, 11.19, 12.04, 12.09, 12.13, 13.04, 14.14, 15.06.
 
-68 chapters, 125,468 lines, 67 labs, about 425.5 hours. Design review: a price
+69 chapters, 127,731 lines, 68 labs, about 432.9 hours. Design review: a price
 service in front of a shared database.
 
 ## Hours
@@ -896,7 +898,7 @@ both figures side by side.
 Lines are the `wc -l` of each chapter file in the repository. A chapter counts
 as one lab when it has a transcript in the guide's evidence folder, and as none
 otherwise. The counts on this page
-were taken on 2026-12-25. A later change to a chapter moves them a little, so
+were taken on 2026-12-25, and chapter 20.08 was added to them on 2027-01-02. A later change to a chapter moves them a little, so
 read them as approximate.
 
 | Stage | Chapters | Lines | Labs | Hours | By the chapters' own times |
@@ -911,12 +913,12 @@ read them as approximate.
 | S7 Delivery and fleets | 12 | 34,962 | 12 | 111.9 | <!-- size:s7 -->24.0<!-- /size --> |
 | S8 Extending Kubernetes | 10 | 26,990 | 10 | 87.1 | <!-- size:s8 -->22.5<!-- /size --> |
 | S9 The GPU inference platform | 28 | 68,586 | 28 | 224.0 | <!-- size:s9 -->48.5<!-- /size --> |
-| S10 Electives | 85 | 142,832 | 59 | 467.1 | <!-- size:s10 -->182.7<!-- /size --> |
+| S10 Electives | 86 | 145,095 | 60 | 474.6 | <!-- size:s10 -->183.9<!-- /size --> |
 
 The main route, S0 to S9, is 114 chapters, 251,067 lines and 113 labs: about
-830.3 hours. The electives, S10, are 85 chapters, 142,832 lines and 59 labs:
-about 467.1 hours. The whole guide is 199 chapters, 393,899 lines and 172
-labs: about 1,297.4 hours. A column may not add up to the total beside it,
+830.3 hours. The electives, S10, are 86 chapters, 145,095 lines and 60 labs:
+about 474.6 hours. The whole guide is 200 chapters, 396,162 lines and 173
+labs: about 1,304.9 hours. A column may not add up to the total beside it,
 because of rounding.
 
 The role routes, by the same formula:
@@ -925,8 +927,8 @@ The role routes, by the same formula:
 - Kubernetes cloud: 83 chapters, 135,668 lines, 64 labs, about 451.6 hours.
 - Distributed systems on Kubernetes: 38 chapters, 67,705 lines, 37 labs, about
   230.4 hours.
-- Go services on the platform: 68 chapters, 125,468 lines, 67 labs, about
-  425.5 hours.
+- Go services on the platform: 69 chapters, 127,731 lines, 68 labs, about
+  432.9 hours.
 
 The gauntlet is counted apart. The 44 scenarios of the core, gpu, data,
 delivery and app packs have time boxes that add up to 860 minutes, and the two
@@ -5112,6 +5114,7 @@ than 1,000 pages while the table still has its history.
 [c20.05]: ../20-services-behind-the-platform/05-make-it-faster-and-prove-it.md
 [c20.06]: ../20-services-behind-the-platform/06-changing-and-reviewing-code-you-did-not-write.md
 [c20.07]: ../20-services-behind-the-platform/07-running-a-message-pipeline-from-the-consumer-side.md
+[c20.08]: ../20-services-behind-the-platform/08-a-process-that-takes-days.md
 [ref2]: ../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md#3-the-gang-scheduled-2-worker-training-jobset-cpu-on-kind
 [ref3]: ../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md#part-1-cohorts-borrowing-and-the-preemption-policies
 [ref4]: ../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md#6f-a-claim-that-cannot-be-allocated-stays-pending
