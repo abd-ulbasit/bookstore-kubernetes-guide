@@ -472,7 +472,9 @@ run := func() error {
 ```
 
 `switch f.Release` picks between versions of the code for step 7; release `v1`
-takes neither case. `bookingContext` and `waitShipped` come in steps 4 and 6.
+takes neither case. `waitShipped` is the code of step 6. `bookingContext` gives
+booking its own limits from step 4's table: 2 minutes Start-To-Close, and a 5 s
+heartbeat timeout unless the order turns heartbeats off, as 4d does.
 The options that every activity gets are at the top of the function:
 
 ```go
