@@ -96,9 +96,9 @@ Each of the three pieces is durable, idempotent, and traceable.**
   cancel it, release the inventory, notify the customer. The worker
   publishes the failure to `payments.failed`. The consumer that runs
   the compensation is production work; the example stops at the topic.
+  The compensation is an event too, so it is traceable.
   [20.08](../20-services-behind-the-platform/08-a-process-that-takes-days.md)
   runs a saga with its undo steps, on a workflow engine.
-  The compensation is an event too, so it is traceable.
 - **Two-phase commit is the path NOT taken.** 2PC across Kafka and
   Postgres would in theory give atomic dual-write. In practice it
   requires both systems to join a transaction manager, both to be up at
