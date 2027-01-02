@@ -260,7 +260,7 @@ s3() {
   local ctx; ctx=$(kubectl config current-context 2>/dev/null)
   case "$ctx" in kind-*) ;; *) fail "the kubectl context is $ctx, not a kind cluster" ;; esac
   NODE=$(kind get nodes --name "${ctx#kind-}" | head -n 1)
-  [ -n "$NODE" ] || fail "no node of $ctx on this machine"
+  [ -n "$NODE" ] || fail "no node of cluster $ctx found by kind"
   kubectl get ns $NS >/dev/null 2>&1 && fail "namespace $NS exists; delete it first"
   made=1
   DOCKER_BUILDKIT=1 docker build -q -t $IMG src >/dev/null 2>out/build.log || { tail -20 out/build.log; fail "docker build"; }
