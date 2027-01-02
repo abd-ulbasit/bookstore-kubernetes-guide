@@ -1169,8 +1169,8 @@ test in `server_test.go` fails, only because a metrics line it expects is gone.
 
 [`flags_file_test.go`][filetest], added after the recording, is there for this
 fault. It evaluates every flag of the shipped file and fails on reason `ERROR`,
-for three tenants and 100 users in each. A rule that fails only for other tenants
-or users still passes.
+for no tenant, `acme` and `globex`, with 100 users each. A rule that fails only
+for other tenants or users still passes.
 
 ### Step 9: removing a flag
 
