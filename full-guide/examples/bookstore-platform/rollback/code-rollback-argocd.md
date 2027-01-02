@@ -96,8 +96,10 @@ kubectl -n bookstore-platform-acme-books get deploy catalog \
 
 If the bad revision **only** changed app config (a feature flag, a env
 var), consider the feature-flag kill switch FIRST (see
-`../feature-flags/README.md`). Flag flip is **faster** than rollback
-(<60s vs ~2 min) and lower blast radius.
+`../feature-flags/README.md`). A flag flip changes less than a rollback
+(lower blast radius); it is faster only if the flag delivery is
+([Part 15 ch.08](../../../15-day-to-day-production-ops/08-feature-flags-and-dark-launches.md)
+measures one).
 
 ## Step 3: Mitigate
 

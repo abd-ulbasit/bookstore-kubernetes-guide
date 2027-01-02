@@ -41,8 +41,10 @@
 Three quick decisions:
 
 1. **Can a feature-flag flip mitigate?** If yes: flip it FIRST
-   (`../feature-flags/README.md`). 60 seconds to mitigate; no PR
-   needed; no postmortem-debt accrued. **Always try this first.**
+   (`../feature-flags/README.md`). It takes as long as your flag delivery
+   does (with Flagsmith's local evaluation, up to about one refresh
+   interval, 60 seconds by default; not measured). No PR needed; no
+   postmortem-debt accrued. **Always try this first:** it changes the least.
 2. **Can a rollback mitigate?** If yes: rollback FIRST (see the
    "When NOT to use" section). 2-5 minutes to mitigate.
 3. **Hotfix is the right tool when (1) and (2) don't apply.** A
@@ -55,7 +57,7 @@ Three quick decisions:
 flowchart LR
     inc["P0 incident<br/>open"]
     decision{"flag/rollback<br/>first?"}
-    flag["FLIP FLAG<br/>(60s)"]
+    flag["FLIP FLAG<br/>(delivery delay)"]
     rb["ROLLBACK<br/>(2-5m)"]
     hf["HOTFIX LANE<br/>(below)"]
 
@@ -324,7 +326,8 @@ the incident.
 - [`../rollback/code-rollback-argocd.md`](../rollback/code-rollback-argocd.md):
   the rollback path (try this first; it's faster than hotfix).
 - [`../feature-flags/README.md`](../feature-flags/README.md): the
-  kill-switch path (try this first; it's faster than rollback).
+  kill-switch path (try this first; it changes less than a rollback, and is
+  faster only if flag delivery is).
 - [`../runbooks/postmortem-template.md`](../runbooks/postmortem-template.md):
   the postmortem template for the 48h writeup.
 
