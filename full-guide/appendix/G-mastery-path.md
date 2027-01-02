@@ -878,7 +878,7 @@ Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to 04.03,
 Prerequisites the route omits: 03.06, 05.09, 07.03, 07.05, 08.02, 08.06,
 09.01, 11.04, 11.05, 11.19, 12.04, 12.09, 12.13, 13.04, 14.14, 15.06.
 
-69 chapters, 128,960 lines, 68 labs, about 436.5 hours. Design review: a price
+69 chapters, 128,961 lines, 68 labs, about 436.5 hours. Design review: a price
 service in front of a shared database.
 
 ## Hours
