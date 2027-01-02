@@ -4,11 +4,14 @@
 # way; a key that arrives inside the bundle proves nothing.
 #   verify.sh BUNDLE_DIR PUBKEY
 set -euo pipefail
+# A relative key path is read from where you run this, not from inside the
+# bundle, which the next line changes into.
+case $2 in /*) key=$2 ;; *) key=$PWD/$2 ;; esac
 cd "$1"
 refuse() { echo "REFUSED: $*" >&2; exit 1; }
 # The log is not consulted: an air-gapped customer cannot reach it. What is
 # checked is that the holder of the vendor's key signed this list.
-cosign verify-blob --key "$2" --bundle SHA256SUMS.sigstore.json --insecure-ignore-tlog=true SHA256SUMS >/dev/null 2>&1 ||
+cosign verify-blob --key "$key" --bundle SHA256SUMS.sigstore.json --insecure-ignore-tlog=true SHA256SUMS >/dev/null 2>&1 ||
   refuse "the signature does not match SHA256SUMS"
 echo "signature: SHA256SUMS is signed with the vendor's key"
 sha256sum -c SHA256SUMS >/dev/null 2>&1 || refuse "a file differs from SHA256SUMS: $(sha256sum -c SHA256SUMS 2>/dev/null | grep -v ': OK$' | head -1)"
