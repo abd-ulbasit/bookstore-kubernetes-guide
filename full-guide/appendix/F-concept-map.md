@@ -665,7 +665,7 @@ sorted alphabetically.
 
 Tags are shown grouped by first letter for navigation. The number in
 parentheses after each tag is the count of chapters that carry it. Single-
-chapter tags are omitted (503 of them); they remain in chapter headers for
+chapter tags are omitted (515 of them); they remain in chapter headers for
 future tooling but don't help indexing.
 
 #### A
