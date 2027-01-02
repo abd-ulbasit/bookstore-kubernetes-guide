@@ -405,7 +405,9 @@ spec:
 
 Nothing may talk to anything without a policy. This matters for a flag service:
 the sync port hands the whole rule set, tenant names included, to whoever
-connects, and this lab configures no TLS or authentication on it.
+connects, and this lab configures no TLS or authentication on it. A
+NetworkPolicy allows only what it names, and needs a network plugin that
+enforces it ([NetworkPolicy][netpol]).
 
 ```yaml
 # Nothing talks to anything unless a policy below says so.
@@ -629,8 +631,11 @@ in at 5 percent and not at 25: 0
 ```
 
 Nobody who had the new engine at 5 percent lost it at 25. With no explicit
-expression flagd hashes the flag key with the targeting key (murmur3), and a
-larger share of the same variant keeps the earlier bucket ([reference][frac]).
+expression flagd hashes the flag key with the targeting key (murmur3)
+([reference][frac]). That page warns that changing weights moves users between
+variants. In this case, where the first-listed variant grew and the order
+stayed, nobody who was in moved: measured here, and explained by the ordered
+ranges in [`distributeValue`][fracsrc].
 
 #### Step 2e: broken on purpose, the variants swapped
 
@@ -679,10 +684,10 @@ run 2: file changed in the flagd Pod after 0.3s, SDK had the new rules after 0.3
 run 3: file changed in the flagd Pod after 0.4s, SDK had the new rules after 0.4s, first old answer after 0.5s
 ```
 
-0.4 to 0.5 s in three runs. The annotation needs a right that the flag editor Role
-does not have. `patch` on Pods can also change a running Pod's image
-([Pod updates][podupdate]), so give it to the pipeline, in the flag service's
-own namespace, and not to every flag editor.
+0.4 to 0.5 s in three runs. The annotation needs a right that the flag editor
+Role does not have. `patch` on Pods can also change a running Pod's image ([Pod
+updates][podupdate]), so give it to the pipeline, in the flag service's own
+namespace, and not to every flag editor.
 
 #### Step 3c: broken on purpose, a subPath mount
 
@@ -746,8 +751,9 @@ feature_flag_evaluations_total{error_code="GENERAL",flag="search-new-engine",rea
 2027/01/01 22:36:42.568253 flags: PROVIDER_STALE connection error []
 ```
 
-The metrics and the first three log lines are `books-rpc`; the last three are
-`books`.
+The metrics and the first four log lines are `books-rpc`; the last three are
+`books`. The first log line, the 500 ms `PROVIDER_ERROR`, is from the healthy
+start of that Pod, not from this outage: its flags arrived half a second later.
 
 `books` did not change. It holds the rules it received: after the disconnect it
 reports `STALE`, then `ERROR`, and keeps evaluating them
@@ -863,6 +869,11 @@ What to take from step 4:
   release after the switch.
 - A default that fails open keeps the product up and can undo a kill. One that
   fails closed does the reverse. Choose per flag, and write down why.
+- A new Pod is Ready when its port opens, which can be before its flags arrive,
+  even with flagd healthy. Its first requests get the code defaults, so a killed
+  feature can run briefly in every rollout. Where that matters, hold readiness
+  (not the process) until the first flag set arrives, with a time limit. This
+  lab did not measure the window.
 
 ### Step 5: bad values and a broken file
 
@@ -995,8 +1006,11 @@ Processing test file: alerts_test.yaml
 This is the signal for wrong types, missing variants, deleted flags and a
 provider with no flags. It is a ticket, not a page: requests are succeeding.
 Raise it to a page for a flag where the default itself does harm. It does not
-see step 5c. The rule passed `promtool`'s unit test; it was not seen firing in a
-live Prometheus.
+see step 5c. Nor does it see flagd being down while in-process Pods hold old
+rules (step 4a): flags are frozen and a kill switch cannot arrive. Alert on
+flagd's availability, or export the provider's `STALE` and `ERROR` events as a
+metric. Neither was run here. The rule passed `promtool`'s unit test; it was
+not seen firing in a live Prometheus.
 
 ### Step 6: a fault, then switch off or roll back
 
@@ -1060,6 +1074,9 @@ The client counts a request that gets no answer within its 5 s timeout as a
 failure, `unreachable`. Undo run 3 had one: the new engine's last error came at
 2.0 s and the last failure at 7.1 s. Why that request got no answer was not
 established. In the other four runs the last failure was at 2.6 to 2.7 s.
+An [earlier run][run-early] of this step gave 18 to 73 s for the ConfigMap-only
+flag and up to 11 s for the undo, and one annotated flip took 5.3 s. The flag
+without the annotation was still slower than every rollback.
 
 **The prediction was wrong.** A flag delivered through a mounted ConfigMap was
 slower than a rollback here. The flag was fastest only with the annotation.
@@ -1085,7 +1102,7 @@ read once:  requests=4500 old=3182 new=1053 new-error=265
 read twice: requests=4500 old=3122 new=1005 mixed=108 new-error=265
 ```
 
-Reading twice served 106 requests **found by one engine and ranked by the
+Reading twice served 108 requests **found by one engine and ranked by the
 other**, a result neither version of the code was written to produce. With real
 data that can be a row written in the new format and read in the old. Read a
 flag **once per request**, pass the value down, and pass it in the message if
@@ -1142,6 +1159,9 @@ exit=1
 Run it on every pull request that touches the flags or the code, and on a
 schedule, because a date passes without a commit. It reads Go only, and one
 module at a time. A flag read by two services needs a check over both.
+It does not read targeting rules, so a rule that returns a variant that does not
+exist (step 5b) passes. Evaluate the file with flagd's evaluator in a test, as
+[`rollout_test.go`][rollouttest] does, to catch that.
 
 ### Step 9: removing a flag
 
@@ -1266,7 +1286,7 @@ returns the default with `PROVIDER_NOT_READY` ([client.go][sdkclient]).
 |---|---|---|
 | Who evaluates | the SDK in your Pod | flagd |
 | A request costs | no network call | a call, unless the answer is cached |
-| Flagd gone | last rules stay (4a) | cache cleared after the grace period |
+| Flagd gone | last rules stay (4a) | uncached answers get the default at once; the cache is cleared after the grace period |
 | Who sees the rules | every Pod that syncs | only flagd |
 
 The provider's default is rpc ([README][provreadme]), so set
@@ -1337,6 +1357,8 @@ Checklist:
 - [ ] Every flag has an owner, a purpose and a removal date, checked in CI.
 - [ ] Each code default was chosen for the outage, and written down.
 - [ ] Startup does not wait for the flag service.
+- [ ] Where a kill must hold in new Pods, readiness waits for the first flag
+      set, with a time limit.
 - [ ] The flag is read once per request.
 - [ ] Percentages hash a stable id, and nobody reorders variants casually.
 - [ ] The flag file is mounted as a directory, never with `subPath`.
@@ -1351,6 +1373,9 @@ Checklist:
   policy and the catalog integration: [the folder README][fsdir].
 - The API server audit log as the record of who changed the ConfigMap
   ([audit][audit]).
+- A refused connection to the sync port. The policies are applied, and no step
+  shows a denied Pod; [02.06][c0206] covers testing that.
+- Monitoring for a flagd outage or the provider's `STALE` and `ERROR` events.
 - The alert firing in a live Prometheus. Only `promtool` checked and tested it.
 - Delivery through a GitOps tool. Only `kubectl apply` and `rollout undo` were
   timed.
@@ -1456,10 +1481,12 @@ Checklist:
 [src]: ../examples/services/flags/
 [rollout]: ../examples/services/flags/rollout.go
 [server]: ../examples/services/flags/server.go
-[lint]: ../examples/services/flags/cmd/flaglint/
+[lint]: ../examples/services/flags/cmd/flaglint/main.go
+[rollouttest]: ../examples/services/flags/rollout_test.go
 [driver]: ../examples/services/flags/k8s/driver.yaml
 [fsdir]: ../examples/bookstore-platform/feature-flags/README.md
 [fslocal]: ../examples/bookstore-platform/feature-flags/README.md#how-flagsmith-evaluates-not-run
+[run-early]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53194553904
 [run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53208869361
 [run-links]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53176213437
 [run-prestop]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/53178454482
@@ -1483,6 +1510,8 @@ Checklist:
 [flagdmon]: https://github.com/open-feature/flagd/blob/flagd/v0.20.0/docs/reference/monitoring.md
 [corelog]: https://github.com/open-feature/flagd/blob/core/v0.20.0/core/CHANGELOG.md
 [frac]: https://flagd.dev/reference/custom-operations/fractional-operation/
+[fracsrc]: https://github.com/open-feature/flagd/blob/core/v0.20.0/core/pkg/evaluator/fractional.go
+[netpol]: https://kubernetes.io/docs/concepts/services-networking/network-policies/
 [cm]: https://kubernetes.io/docs/concepts/configuration/configmap/
 [cmupdate]: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/
 [rbac]: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
