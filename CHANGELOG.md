@@ -49,6 +49,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   paste command blocks that hold comments.
 
 ### Changed
+- Chapter 15.08, "Feature flags and dark launches", is rewritten around a
+  recorded kind lab on OpenFeature and flagd: flag delivery time against a
+  rollback, outages, bad values, a kill switch and removing a flag, with the
+  service in `examples/services/flags/`. The 60-second kill switch and
+  safe-default claims are corrected, and the Flagsmith steps moved to the
+  example folder's README, marked as not run.
 - Self-tests: the answers are in fold-outs under their questions. In 24
   chapters they were visible under the question or listed further down, 05.10
   had none, and in 05.02 and 08.02 one answer each showed below an empty
