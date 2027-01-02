@@ -64,7 +64,7 @@
     {
       "name": "kill_switch_checkout",
       "type": "STANDARD",
-      "_doc": "EMERGENCY kill switch for the entire checkout flow. Default ON (checkout works). If flipped OFF, the storefront shows a maintenance page for checkout and returns 503 for the /checkout endpoint. Use case: Stripe outage, payments-gateway corrupted state, regulatory hold. The flag is INVERSE (OFF = disabled) to make the default-safe behaviour clear.",
+      "_doc": "EMERGENCY kill switch for the entire checkout flow. Default ON (checkout works). If flipped OFF, the storefront shows a maintenance page for checkout and returns 503 for the /checkout endpoint. Use case: Stripe outage, payments-gateway corrupted state, regulatory hold. The flag is INVERSE (OFF = disabled). Its code default is ON, which keeps checkout up and can undo a kill.",
       "default_enabled": true,
       "default_value": null,
       "segment_overrides": [],
