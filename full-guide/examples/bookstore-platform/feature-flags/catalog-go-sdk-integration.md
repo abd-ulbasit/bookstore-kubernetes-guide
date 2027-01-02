@@ -311,24 +311,17 @@ feature down. Choose per flag, and write down why.
 
 ## Local development (kind, no Flagsmith)
 
-The catalog service must run on `kind` (no Flagsmith installed). The
-SDK `WithLocalEvaluation` mode reads a static JSON file when
-`FLAGSMITH_API_URL` is unset:
+The catalog service must run on `kind` (no Flagsmith installed). Leave the
+provider unset, and every read returns the default in the code:
 
 ```sh
 # .env.local for local dev
 FEATURE_FLAG_PROVIDER=
 # unset; FlagsPort returns the hardcoded defaults
-
-# OR use the static-JSON fallback (Flagsmith SDK feature)
-FEATURE_FLAG_PROVIDER=flagsmith
-FLAGSMITH_API_URL=file:///etc/catalog/flags-local.json
-FLAGSMITH_ENV_KEY=local
 ```
 
-The static JSON is `sample-flag-config.json` adapted to the local
-default values, checked into `examples/bookstore-platform/feature-
-flags/`.
+For real flags on `kind`, do the flagd lab in
+[Part 15 ch.08](../../../15-day-to-day-production-ops/08-feature-flags-and-dark-launches.md).
 
 ## Observability
 
