@@ -598,7 +598,7 @@ Part 15. The cloud route takes
 Part 10 and Part 14. The Go services route takes 05.04, 11.12, 13.06, 15.07,
 18.06, 18.07 and Part 20.
 
-87 chapters, 147,814 lines, 61 labs, about 483.3 hours.
+87 chapters, 148,601 lines, 62 labs, about 486.6 hours.
 
 Security depth, secrets and identity. Read these when security is your
 specialism. 05.00 shows the cluster from the attacker's side.
@@ -805,7 +805,7 @@ Prerequisites the route omits: 05.04, 05.08, 05.09, 10.01, 10.03, 10.08, 11.04,
 11.05, 11.10, 11.14, 13.02, 13.12, 14.01, 14.05, 14.06, 14.07, 14.10, 14.12,
 14.13, 14.14, 14.17, 19.04, 19.06, 19.07.
 
-83 chapters, 156,708 lines, 74 labs, about 521.7 hours. Design review: a
+83 chapters, 157,495 lines, 75 labs, about 525.0 hours. Design review: a
 delivery platform for many teams.
 
 ### Kubernetes cloud
@@ -921,21 +921,21 @@ read them as approximate.
 | S7 Delivery and fleets | 12 | 35,178 | 12 | 112.5 | <!-- size:s7 -->24.0<!-- /size --> |
 | S8 Extending Kubernetes | 10 | 27,165 | 10 | 87.6 | <!-- size:s8 -->22.5<!-- /size --> |
 | S9 The GPU inference platform | 28 | 69,130 | 28 | 225.5 | <!-- size:s9 -->48.5<!-- /size --> |
-| S10 Electives | 87 | 147,814 | 61 | 483.3 | <!-- size:s10 -->184.6<!-- /size --> |
+| S10 Electives | 87 | 148,601 | 62 | 486.6 | <!-- size:s10 -->184.6<!-- /size --> |
 
 The main route, S0 to S9, is 114 chapters, 252,800 lines and 113 labs: about
-835.3 hours. The electives, S10, are 87 chapters, 147,814 lines and 61 labs:
-about 483.3 hours. The whole guide is 201 chapters, 400,614 lines and 174
-labs: about 1,318.6 hours. A column may not add up to the total beside it,
+835.3 hours. The electives, S10, are 87 chapters, 148,601 lines and 62 labs:
+about 486.6 hours. The whole guide is 201 chapters, 401,401 lines and 175
+labs: about 1,321.9 hours. A column may not add up to the total beside it,
 because of rounding.
 
 The role routes, by the same formula:
 
-- Kubernetes DevOps: 83 chapters, 156,708 lines, 74 labs, about 521.7 hours.
+- Kubernetes DevOps: 83 chapters, 157,495 lines, 75 labs, about 525.0 hours.
 - Kubernetes cloud: 83 chapters, 136,579 lines, 64 labs, about 454.2 hours.
 - Distributed systems on Kubernetes: 38 chapters, 68,097 lines, 37 labs, about
   231.6 hours.
-- Go services on the platform: 69 chapters, 128,960 lines, 68 labs, about
+- Go services on the platform: 69 chapters, 128,961 lines, 68 labs, about
   436.5 hours.
 
 The gauntlet is counted apart. The 44 scenarios of the core, gpu, data,
