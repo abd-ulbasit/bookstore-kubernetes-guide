@@ -753,7 +753,8 @@ feature_flag_evaluations_total{error_code="GENERAL",flag="search-new-engine",rea
 
 The metrics and the first four log lines are `books-rpc`; the last three are
 `books`. The first log line, the 500 ms `PROVIDER_ERROR`, is from the healthy
-start of that Pod, not from this outage: its flags arrived half a second later.
+start of that Pod, not from this outage: its connection to flagd was ready
+half a second later.
 
 `books` did not change. It holds the rules it received: after the disconnect it
 reports `STALE`, then `ERROR`, and keeps evaluating them
