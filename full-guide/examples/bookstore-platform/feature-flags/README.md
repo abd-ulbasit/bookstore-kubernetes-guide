@@ -289,10 +289,11 @@ ExternalSecrets ([Part 15 ch.05](../../../15-day-to-day-production-ops/05-produc
 
 - [`../runbooks/runbook-api-latency-p99.md`](../runbooks/runbook-api-latency-p99.md):
   when a catalog regression is suspected, the Flagsmith kill switch
-  is faster than rollback if the regression is config-driven.
+  changes less than a rollback; it is faster only if flag delivery is (not
+  measured with Flagsmith).
 - [`../rollback/code-rollback-rollouts.md`](../rollback/code-rollback-rollouts.md):
-  when a dark-launched code path regresses, the FIRST mitigation is
-  flag flip (faster); the SECOND is Rollout abort.
+  when a dark-launched code path regresses, the FIRST mitigation is the
+  flag flip (it changes the least); the SECOND is Rollout abort.
 
 ## See also
 

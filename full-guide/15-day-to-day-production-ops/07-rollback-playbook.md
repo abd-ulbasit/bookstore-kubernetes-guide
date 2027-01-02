@@ -388,7 +388,7 @@ argocd app history bookstore-catalog-us-east | head -4
 
 # 42 landed 5 min before the alert. STRONG signal.
 
-# Step 2 (60s): could a flag flip mitigate? Check the flag service
+# Step 2: could a flag flip mitigate? Check the flag service
 # (ch.08) for the flag the release touched.
 # The bad release enabled meilisearch_v1 for acme-books. A flag flip
 # to legacy_postgres_ilike would mitigate.
