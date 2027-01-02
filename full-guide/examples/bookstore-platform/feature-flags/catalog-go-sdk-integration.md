@@ -347,9 +347,9 @@ openfeature.AddHooks(
 Two SLO alerts (in `examples/bookstore-platform/observability/`):
 
 - `FlagsmithProviderDown` (`catalog_flag_error_count > 0 for 5m`):
-  the SDK can't talk to Flagsmith; flags are running on defaults.
-  **P2** by default (the defaults are safe); **P1** if a dark-launch
-  is in flight (the rollout pauses).
+  the SDK can't talk to Flagsmith; a running Pod keeps its last
+  definition, and a new Pod runs on defaults. **P2** by default; **P1**
+  if a dark-launch is in flight (the rollout pauses).
 - `FlagEvaluationLatency` (`p99 > 10ms for 5m`): Flagsmith's local-
   evaluation mode should be sub-millisecond; > 10ms suggests a
   network issue or a bug.
