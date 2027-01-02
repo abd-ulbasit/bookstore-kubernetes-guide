@@ -1160,8 +1160,16 @@ Run it on every pull request that touches the flags or the code, and on a
 schedule, because a date passes without a commit. It reads Go only, and one
 module at a time. A flag read by two services needs a check over both.
 It does not read targeting rules, so a rule that returns a variant that does not
-exist (step 5b) passes. Evaluate the file with flagd's evaluator in a test, as
-[`rollout_test.go`][rollouttest] does, to catch that.
+exist (step 5b) passes it. [`rollout_test.go`][rollouttest] loads the file into
+flagd's evaluator and misses the fault too. On `search-new-engine` the one test
+that keeps the shipped rule expects `false`, which is also the default the broken
+rule leads to, and the other tests replace the rule. On `search-enabled`, one
+test in `server_test.go` fails, only because a metrics line it expects is gone.
+
+[`flags_file_test.go`][filetest], added after the recording, is there for this
+fault. It evaluates every flag of the shipped file and fails on reason `ERROR`,
+for three tenants and 100 users in each. A rule that fails only for other tenants
+or users still passes.
 
 ### Step 9: removing a flag
 
@@ -1483,6 +1491,7 @@ Checklist:
 [server]: ../examples/services/flags/server.go
 [lint]: ../examples/services/flags/cmd/flaglint/main.go
 [rollouttest]: ../examples/services/flags/rollout_test.go
+[filetest]: ../examples/services/flags/flags_file_test.go
 [driver]: ../examples/services/flags/k8s/driver.yaml
 [fsdir]: ../examples/bookstore-platform/feature-flags/README.md
 [fslocal]: ../examples/bookstore-platform/feature-flags/README.md#how-flagsmith-evaluates-not-run
