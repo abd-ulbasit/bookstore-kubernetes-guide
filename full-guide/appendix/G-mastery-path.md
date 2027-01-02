@@ -921,7 +921,7 @@ read them as approximate.
 | S7 Delivery and fleets | 12 | 35,178 | 12 | 112.5 | <!-- size:s7 -->24.0<!-- /size --> |
 | S8 Extending Kubernetes | 10 | 27,165 | 10 | 87.6 | <!-- size:s8 -->22.5<!-- /size --> |
 | S9 The GPU inference platform | 28 | 69,130 | 28 | 225.5 | <!-- size:s9 -->48.5<!-- /size --> |
-| S10 Electives | 87 | 147,814 | 61 | 483.3 | <!-- size:s10 -->184.9<!-- /size --> |
+| S10 Electives | 87 | 147,814 | 61 | 483.3 | <!-- size:s10 -->184.6<!-- /size --> |
 
 The main route, S0 to S9, is 114 chapters, 252,800 lines and 113 labs: about
 835.3 hours. The electives, S10, are 87 chapters, 147,814 lines and 61 labs:
