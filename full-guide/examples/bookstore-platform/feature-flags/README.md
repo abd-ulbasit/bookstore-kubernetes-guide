@@ -25,9 +25,12 @@ this directory is the reference implementation.
 - **OpenFeature SDK** in every Go service. Vendor lock-in is avoided
   via the OpenFeature `Provider` abstraction; the Bookstore code
   never imports a vendor SDK directly.
-- **Default-on-failure for kill switches.** Every flag call passes a
-  safe default. If Flagsmith is unreachable, the default applies:
-  kill switches default to "feature enabled" (the safe state).
+- **A default on every flag call.** With local evaluation (below) a failed
+  refresh leaves the last definition in place, so the default is for a Pod
+  that has none. Kill switches default to "feature enabled": that keeps the
+  product up and can undo a kill
+  ([Part 15 ch.08](../../../15-day-to-day-production-ops/08-feature-flags-and-dark-launches.md),
+  step 4).
 - **Flag lifecycle: 30-day stale-flag policy.** Every flag has an
   owner + an `expected_removal_date`. Flags past their date show up
   in a weekly report; un-removed flags become tech-debt tickets.

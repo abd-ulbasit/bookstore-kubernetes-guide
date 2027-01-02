@@ -64,7 +64,7 @@ import "context"
 // read feature-flag values. No vendor types leak past this boundary.
 type FlagsPort interface {
     // Bool returns the bool value for `key`, or `defaultValue` if the
-    // flag cannot be evaluated (provider down, flag missing, etc.).
+    // flag cannot be evaluated (no definition yet, flag missing, etc.).
     Bool(ctx context.Context, key string, defaultValue bool, eval EvalContext) bool
 
     // String returns the string value (for multivariate flags).
@@ -118,7 +118,7 @@ func NewOpenFeatureFlags(clientName string, log *zap.SugaredLogger) *OpenFeature
 func (f *OpenFeatureFlags) Bool(ctx context.Context, key string, defaultValue bool, eval ports.EvalContext) bool {
     val, err := f.client.BooleanValue(ctx, key, defaultValue, toEvalCtx(eval))
     if err != nil {
-        // Provider failed; emit metric + log and return the safe default.
+        // Evaluation failed; emit metric + log and return the default.
         f.log.Warnw("flag eval failed",
             "flag", key, "err", err,
             "tenant", eval.TenantID, "user", eval.UserID,
@@ -281,9 +281,10 @@ func (h *Handler) Checkout(w http.ResponseWriter, r *http.Request) {
     eval := evalContextFromRequest(r)
     enabled := h.flags.Bool(r.Context(), "kill_switch_checkout", true, eval)
     //                                                              ^^^^
-    // default-safe: if the provider is DOWN, the kill switch is "on"
-    // (= checkout works). The kill switch is INVERSE; flipped to false
-    // means disabled.
+    // The default is "on" (= checkout works). It is for a Pod that has
+    // no definition yet, and applies even if the switch was off. A failed
+    // refresh keeps the last definition. The kill switch is INVERSE;
+    // flipped to false means disabled.
     if !enabled {
         http.Error(w, "Checkout temporarily disabled — see status page", http.StatusServiceUnavailable)
         return
@@ -294,16 +295,19 @@ func (h *Handler) Checkout(w http.ResponseWriter, r *http.Request) {
 
 ## Safety: the default-on-failure pattern
 
-Every flag call passes a **default**. The default is the **safe**
-choice: what happens if the flag service is unreachable. For
-kill-switches, the default is "feature enabled" (i.e. the kill-switch
-flag is "true" = healthy). The flag flipping to "false" disables; the
-flag service being DOWN means the default ("true") applies and the
-service stays available.
+Every flag call passes a **default**. With local evaluation, a failed
+refresh leaves the last definition in place, so the default is for a Pod
+that has none, or for a flag that cannot be evaluated. For kill-switches
+the default here is "feature enabled" (the flag is "true"; flipping it to
+"false" disables). That keeps the product up and can undo a kill: a Pod
+that starts while Flagsmith is down runs the feature even if the switch is
+off.
 
-**Anti-pattern**: defaulting kill-switches to "false" (disabled). A
-Flagsmith outage then disables every kill-switched feature: the
-flag-service becomes a single point of failure for the whole product.
+No default is safe in every failure
+([Part 15 ch.08](../../../15-day-to-day-production-ops/08-feature-flags-and-dark-launches.md),
+step 4). Defaulting a kill-switch to "false" does the reverse: a Pod with
+no definition turns the feature off, so a flag service outage can take the
+feature down. Choose per flag, and write down why.
 
 ## Local development (kind, no Flagsmith)
 
