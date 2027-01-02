@@ -1917,8 +1917,11 @@ spec:
       ports: [{port: 7233}]
 ```
 
-A Deployment per release, as in 7e, needs a label that all releases share (here
-`part-of: fulfilment`) in this rule.
+A Deployment per release, as in 7e, has its own `app` value (`worker-v1`,
+`worker-v2`), so this rule does not admit it. Give the workers of every release
+one label that no other Pod has, for example `role: worker`, and add a `from`
+entry that selects it, with the same `namespaceSelector`. The lab's
+`part-of: fulfilment` will not do, because the provider carries it too.
 
 ```bash
 kubectl apply -f policy.yaml
