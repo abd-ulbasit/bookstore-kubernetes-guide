@@ -2,7 +2,7 @@
 
 > A route through the guide for someone who wants to run, debug, extend and
 > scale Kubernetes as a platform engineer, a Kubernetes engineer or an SRE,
-> with GPU inference as the specialism. It places every one of the guide's 201
+> with GPU inference as the specialism. It places every one of the guide's 202
 > chapters in a stage and says why it sits there. Each stage says what you
 > should be able to show when you finish it and gives drills to practise on. A
 > troubleshooting gauntlet of 46 faults, with an on-call shift on one of its
@@ -38,10 +38,11 @@ each chapter's Prerequisites block, are: 02.08 needs 11.04; 03.06 needs 05.09;
 10.13 needs 14.01 and 14.07; 11.03 needs 11.02; 11.05 needs 10.03; 11.06 needs 11.04;
 11.07 needs 07.03; 11.08 needs 08.02; 11.09 needs 06.01; 11.15 needs 12.16;
 12.04 needs 10.03; 12.08 needs 10.06; 12.10 needs 05.05 and 05.08; 12.26 needs
-20.01; 12.27 needs 11.19; 13.09 needs 13.02; 19.02 needs 06.06; 19.03 needs 08.03; 19.04 needs 03.06, 06.05, 08.01
-and 08.03; 19.05 needs 08.03; 19.06 needs 05.04 and 08.02; 19.07 needs 08.01;
-19.08 needs 10.02 and 10.08. Chapter 00.07 also lists 00.02 and 00.06, which
-are in S1, as background for its set-up.
+20.01; 12.27 needs 11.19; 12.28 needs 20.02 and 20.03; 13.09 needs 13.02; 19.02 needs 06.06;
+19.03 needs 08.03; 19.04 needs 03.06, 06.05, 08.01 and 08.03; 19.05 needs 08.03; 19.06 needs
+05.04 and 08.02; 19.07 needs 08.01; 19.08 needs 10.02 and 10.08. Chapter 00.07 also lists 00.02
+and 00.06, which are in S1, as
+background for its set-up.
 
 Blind play starts after S9. The `blind` command injects one scenario at random
 and prints only its symptom and time box. The harness hides the number from
@@ -490,7 +491,7 @@ when `check N` prints `scenario N: fixed`.
 Run GPU inference on Kubernetes, from the device layer and the fleet to
 serving, then the training block at the end.
 
-28 chapters, 69,130 lines, 28 labs, about 225.5 hours.
+28 chapters, 69,140 lines, 28 labs, about 225.5 hours.
 
 - [12.01 Why ML on Kubernetes][c12.01]. The ML workload types, mapped to
   Kubernetes primitives.
@@ -598,7 +599,7 @@ Part 15. The cloud route takes
 Part 10 and Part 14. The Go services route takes 05.04, 11.12, 13.06, 15.07,
 18.06, 18.07 and Part 20.
 
-87 chapters, 148,601 lines, 62 labs, about 486.6 hours.
+88 chapters, 150,437 lines, 63 labs, about 492.8 hours.
 
 Security depth, secrets and identity. Read these when security is your
 specialism. 05.00 shows the cluster from the attacker's side.
@@ -881,7 +882,7 @@ Chapters: 00.07, 00.01 to 00.06, 00.08 to 02.06, 03.01 to 03.05, 04.01 to 04.03,
 Prerequisites the route omits: 03.06, 05.09, 07.03, 07.05, 08.02, 08.06,
 09.01, 11.04, 11.05, 11.19, 12.04, 12.09, 12.13, 13.04, 14.14, 15.06.
 
-69 chapters, 128,961 lines, 68 labs, about 436.5 hours. Design review: a price
+69 chapters, 128,967 lines, 68 labs, about 436.5 hours. Design review: a price
 service in front of a shared database.
 
 ## Hours
@@ -923,13 +924,13 @@ read them as approximate.
 | S6 Production readiness and recovery | 19 | 49,329 | 19 | 159.9 | <!-- size:s6 -->36.5<!-- /size --> |
 | S7 Delivery and fleets | 12 | 35,178 | 12 | 112.5 | <!-- size:s7 -->24.0<!-- /size --> |
 | S8 Extending Kubernetes | 10 | 27,165 | 10 | 87.6 | <!-- size:s8 -->22.5<!-- /size --> |
-| S9 The GPU inference platform | 28 | 69,130 | 28 | 225.5 | <!-- size:s9 -->48.5<!-- /size --> |
-| S10 Electives | 87 | 148,601 | 62 | 486.6 | <!-- size:s10 -->184.6<!-- /size --> |
+| S9 The GPU inference platform | 28 | 69,140 | 28 | 225.5 | <!-- size:s9 -->48.5<!-- /size --> |
+| S10 Electives | 88 | 150,437 | 63 | 492.8 | <!-- size:s10 -->186.0<!-- /size --> |
 
-The main route, S0 to S9, is 114 chapters, 252,800 lines and 113 labs: about
-835.3 hours. The electives, S10, are 87 chapters, 148,601 lines and 62 labs:
-about 486.6 hours. The whole guide is 201 chapters, 401,401 lines and 175
-labs: about 1,321.9 hours. A column may not add up to the total beside it,
+The main route, S0 to S9, is 114 chapters, 252,810 lines and 113 labs: about
+835.3 hours. The electives, S10, are 88 chapters, 150,437 lines and 63 labs:
+about 492.8 hours. The whole guide is 202 chapters, 403,247 lines and 176
+labs: about 1,328.1 hours. A column may not add up to the total beside it,
 because of rounding.
 
 The role routes, by the same formula:
@@ -938,7 +939,7 @@ The role routes, by the same formula:
 - Kubernetes cloud: 83 chapters, 136,579 lines, 64 labs, about 454.2 hours.
 - Distributed systems on Kubernetes: 38 chapters, 68,097 lines, 37 labs, about
   231.6 hours.
-- Go services on the platform: 69 chapters, 128,961 lines, 68 labs, about
+- Go services on the platform: 69 chapters, 128,967 lines, 68 labs, about
   436.5 hours.
 
 The gauntlet is counted apart. The 44 scenarios of the core, gpu, data,
