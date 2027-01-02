@@ -1579,10 +1579,12 @@ postgres: restarts 0
 The kind node, with everything in it, showed 1.016 GiB, no container
 restarted, and the memory pressure averages were zero when read at the end
 (0.01 ms of stall in total). Do not size limits from these
-numbers. `docker stats` subtracts inactive file cache ([docker][dstats]), so
-model files mapped into memory may not be counted: the largest llama line is
-154 MB while the chat weights alone are about 675 MB. Keep the limits of the
-manifests. The first indexing of 2149 passages took about 199 seconds.
+numbers. `docker stats` subtracts inactive file cache ([docker][dstats]), and
+the working set that `crictl stats` prints does the same
+([containerd][ctrws]), so model files mapped into memory may not be counted:
+the largest llama line is 154 MB while the chat weights alone are about
+675 MB. Keep the limits of the manifests. The first indexing of 2149 passages
+took about 199 seconds.
 
 ## Rebuild it
 
@@ -1664,6 +1666,7 @@ opposite, so passing them is not proof that an answer is supported.
 - **TLS to PostgreSQL and token rotation.** The lab uses `sslmode=disable`
   inside a default-deny namespace, and its tokens never change.
 - **The gate as a required job on a pull request.** Not run.
+- **A slow model that still answers.** Step 13 removes a model; none was slowed.
 
 ## How it works under the hood
 
@@ -1834,3 +1837,4 @@ round to end. Until the passages are gone, the service can still return them.
 [judge]: https://arxiv.org/abs/2306.05685
 [langfuse]: https://langfuse.com/self-hosting
 [dstats]: https://docs.docker.com/reference/cli/docker/container/stats/
+[ctrws]: https://github.com/containerd/containerd/blob/release/2.3/internal/cri/server/container_stats_list.go
